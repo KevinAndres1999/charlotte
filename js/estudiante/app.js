@@ -5836,10 +5836,10 @@ function mostrarPanelBookmarks() {
 async function guardarBookmarksEnFirestore() {
     try {
         const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || '{}');
-        if (!currentUser.uid) return;
+        if (!currentUser.id) return;
         
         const bookmarks = obtenerBookmarks();
-        const bookmarksRef = doc(db, 'usuarios', currentUser.uid, 'preferencias', 'bookmarks');
+        const bookmarksRef = doc(db, 'usuarios', currentUser.id, 'preferencias', 'bookmarks');
         
         await setDoc(bookmarksRef, {
             bookmarks: bookmarks,
@@ -5966,9 +5966,9 @@ function registrarActividad(tipo, datos) {
 async function guardarActividadEnFirestore(actividad) {
     try {
         const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || '{}');
-        if (!currentUser.uid) return;
+        if (!currentUser.id) return;
         
-        const actividadesRef = collection(db, 'usuarios', currentUser.uid, 'actividades');
+        const actividadesRef = collection(db, 'usuarios', currentUser.id, 'actividades');
         await addDoc(actividadesRef, actividad);
         
     } catch (error) {
@@ -6642,7 +6642,7 @@ async function guardarBorrador(actividadId, esAutoguardado = false) {
     
     try {
         const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || '{}');
-        if (!currentUser.uid) return;
+        if (!currentUser.id) return;
         
         // Mostrar indicador de guardando
         const indicador = document.getElementById('autoguardado-indicator');
@@ -6652,11 +6652,11 @@ async function guardarBorrador(actividadId, esAutoguardado = false) {
         }
         
         // Guardar en Firestore bajo /borradores/{userId}/{actividadId}
-        const borradorRef = doc(db, 'borradores', currentUser.uid, 'actividades', actividadId);
+        const borradorRef = doc(db, 'borradores', currentUser.id, 'actividades', actividadId);
         await setDoc(borradorRef, {
             contenido: content,
             actividadId: actividadId,
-            usuarioID: currentUser.uid,
+            usuarioID: currentUser.id,
             usuarioEmail: currentUser.email,
             fechaGuardado: new Date().toISOString(),
             esAutoguardado: esAutoguardado
@@ -6703,10 +6703,10 @@ async function guardarBorrador(actividadId, esAutoguardado = false) {
 async function recuperarBorrador(actividadId) {
     try {
         const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || '{}');
-        if (!currentUser.uid) return null;
+        if (!currentUser.id) return null;
         
         // Intentar obtener de Firestore  
-        const borradorRef = doc(db, 'borradores', currentUser.uid, 'actividades', actividadId);
+        const borradorRef = doc(db, 'borradores', currentUser.id, 'actividades', actividadId);
         const borradorSnap = await getDoc(borradorRef);
         
         if (borradorSnap.exists()) {
@@ -6760,9 +6760,9 @@ async function validarPrerrequisitos(actividadId) {
 async function limpiarBorrador(actividadId) {
     try {
         const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || '{}');
-        if (!currentUser.uid) return;
+        if (!currentUser.id) return;
         
-        const borradorRef = doc(db, 'borradores', currentUser.uid, 'actividades', actividadId);
+        const borradorRef = doc(db, 'borradores', currentUser.id, 'actividades', actividadId);
         await deleteDoc(borradorRef);
         
         localStorage.removeItem(`borrador-${actividadId}`);
@@ -6786,10 +6786,10 @@ window.limpiarBorrador = limpiarBorrador;
 async function crearNotificacion(tipo, datos) {
     try {
         const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || '{}');
-        if (!currentUser.uid) return;
+        if (!currentUser.id) return;
         
         const notification = {
-            usuarioID: currentUser.uid,
+            usuarioID: currentUser.id,
             usuarioEmail: currentUser.email,
             programa: currentUser.programa,
             tipo: tipo, // 'clase_nueva', 'actividad_nueva', 'calificacion', 'cambio_clase'
@@ -6804,7 +6804,7 @@ async function crearNotificacion(tipo, datos) {
         };
         
         // Guardar en Firestore: notificaciones/{usuarioID}/{notificacionID}
-        const notifRef = collection(db, 'notificaciones', currentUser.uid, 'items');
+        const notifRef = collection(db, 'notificaciones', currentUser.id, 'items');
         await addDoc(notifRef, notification);
         
         console.log(`📢 Notificación creada: ${tipo} - ${datos.titulo}`);
@@ -6855,9 +6855,9 @@ function mostrarToastNotificacion(titulo, mensaje, icon = '📢') {
 async function cargarNotificaciones() {
     try {
         const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || '{}');
-        if (!currentUser.uid) return [];
+        if (!currentUser.id) return [];
         
-        const notifRef = collection(db, 'notificaciones', currentUser.uid, 'items');
+        const notifRef = collection(db, 'notificaciones', currentUser.id, 'items');
         const q = query(notifRef, orderBy('timestamp', 'desc'), limit(20));
         const snap = await getDocs(q);
         
@@ -6876,9 +6876,9 @@ async function cargarNotificaciones() {
 async function marcarNotificacionLeida(notificacionID) {
     try {
         const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || '{}');
-        if (!currentUser.uid) return;
+        if (!currentUser.id) return;
         
-        const notifRef = doc(db, 'notificaciones', currentUser.uid, 'items', notificacionID);
+        const notifRef = doc(db, 'notificaciones', currentUser.id, 'items', notificacionID);
         await updateDoc(notifRef, { leida: true });
     } catch (error) {
         console.error('Error marcando notificación:', error);
@@ -6888,9 +6888,9 @@ async function marcarNotificacionLeida(notificacionID) {
 async function contarNotificacionesNoLeidas() {
     try {
         const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || '{}');
-        if (!currentUser.uid) return 0;
+        if (!currentUser.id) return 0;
         
-        const notifRef = collection(db, 'notificaciones', currentUser.uid, 'items');
+        const notifRef = collection(db, 'notificaciones', currentUser.id, 'items');
         const q = query(notifRef, where('leida', '==', false));
         const snap = await getDocs(q);
         
@@ -6952,11 +6952,11 @@ async function agregarComentario(claseId, texto) {
     
     try {
         const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || '{}');
-        if (!currentUser.uid) return;
+        if (!currentUser.id) return;
         
         const comentario = {
             claseId: claseId,
-            usuarioID: currentUser.uid,
+            usuarioID: currentUser.id,
             usuarioEmail: currentUser.email,
             usuarioNombre: currentUser.name,
             texto: texto.trim(),
@@ -8899,15 +8899,15 @@ function openImageModal(imageUrl, title) {
                 } else {
                     // Ya tiene respuestas - verificar pagos para reintento
                     console.log('🔄 Reintento detectado - verificando pagos');
-                    // Obtener documento de usuario directamente (clave por email)
+                    // Obtener documento de usuario directamente (clave por ID)
                     let userData = {};
                     try {
-                        const userRef = doc(db, 'users', currentUser.email);
+                        const userRef = doc(db, 'users', currentUser.id);
                         const userSnap = await getDoc(userRef);
                         if (userSnap && userSnap.exists()) {
                             userData = userSnap.data();
                         } else {
-                            console.warn('Usuario no encontrado en colección users:', currentUser.email);
+                            console.warn('Usuario no encontrado en colección users:', currentUser.id);
                             userData = {};
                         }
                     } catch (userErr) {
