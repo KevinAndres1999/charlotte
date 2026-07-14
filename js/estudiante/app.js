@@ -275,6 +275,16 @@ if (window.history && window.history.pushState) {
     window.history.replaceState({page: 'estudiante', section: 'dashboard'}, 'Dashboard', 'estudiante.html');
 }
 
+// Sincronizar dashboard al volver a la pestaña (después de completar quiz/evaluación)
+window.addEventListener('focus', () => {
+    if (document.visibilityState === 'visible') {
+        const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
+        if (currentUser && currentUser.role === 'student') {
+            updateDashboard();
+        }
+    }
+});
+
 // Interceptar el botón atrás del navegador
 window.addEventListener('popstate', function(event) {
     if (event.state && event.state.section) {
@@ -354,13 +364,7 @@ function volverDesdeClaseViewer() {
     // Determinar a qué sección volver (clases por defecto)
     const sectionToReturn = sessionStorage.getItem('activeSection') || 'clases';
     
-    // Usar history.back() para simular el botón atrás del navegador
-    if (window.history.length > 1) {
-        window.history.back();
-    } else {
-        // Si no hay historial, ir a clases directamente
-        showSection(sectionToReturn);
-    }
+    showSectionV2(sectionToReturn);
 }
 
 window.volverDesdeClaseViewer = volverDesdeClaseViewer;
@@ -902,6 +906,123 @@ function showSectionV2(sectionId, noPush = false) {
     } else if (sectionId === 'proyecto') {
         // Inicializar el sistema de proyectos
         window.initProjectWizard?.();
+    } else if (sectionId === 'asistencias') {
+        loadAsistencias();
+    } else if (sectionId === 'pagos') {
+        loadPagos();
+    }
+}
+
+async function loadAsistencias() {
+    const tbody = document.getElementById('asistenciasTableBody');
+    if (!tbody) return;
+
+    try {
+        const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
+        if (!currentUser) return;
+
+        const q = query(
+            collection(db, 'asistencias'),
+            where('estudianteEmail', '==', currentUser.email),
+            orderBy('fecha', 'desc'),
+            limit(50)
+        );
+        const snap = await getDocs(q);
+
+        if (snap.empty) {
+            tbody.innerHTML = '<tr style="text-align: center; padding: 2rem; color: #94a3b8;"><td colspan="4">No hay registros de asistencia aún</td></tr>';
+            document.getElementById('asistenciaTotal').textContent = '0%';
+            document.getElementById('asistenciaPresente').textContent = '0';
+            document.getElementById('asistenciaAusente').textContent = '0';
+            document.getElementById('asistenciaJustificada').textContent = '0';
+            return;
+        }
+
+        const asistencias = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        const presentes = asistencias.filter(a => a.estado === 'presente').length;
+        const ausentes = asistencias.filter(a => a.estado === 'ausente').length;
+        const justificadas = asistencias.filter(a => a.estado === 'justificada').length;
+        const total = asistencias.length;
+        const porcentaje = total > 0 ? Math.round((presentes / total) * 100) : 0;
+
+        document.getElementById('asistenciaTotal').textContent = porcentaje + '%';
+        document.getElementById('asistenciaPresente').textContent = presentes;
+        document.getElementById('asistenciaAusente').textContent = ausentes;
+        document.getElementById('asistenciaJustificada').textContent = justificadas;
+
+        tbody.innerHTML = asistencias.map(a => `
+            <tr>
+                <td style="padding: 1rem;">${a.fecha ? new Date(a.fecha.seconds || a.fecha).toLocaleDateString('es-ES') : 'N/A'}</td>
+                <td style="padding: 1rem;">${a.claseNombre || 'Clase'}</td>
+                <td style="padding: 1rem; text-align: center;">
+                    <span style="padding: 0.25rem 0.75rem; border-radius: 9999px; font-size: 0.85rem; font-weight: 600; background: ${a.estado === 'presente' ? '#dcfce7' : a.estado === 'ausente' ? '#fee2e2' : '#fef3c7'}; color: ${a.estado === 'presente' ? '#166534' : a.estado === 'ausente' ? '#991b1b' : '#92400e'};">
+                        ${a.estado === 'presente' ? '✅ Presente' : a.estado === 'ausente' ? '❌ Ausente' : '⚠️ Justificada'}
+                    </span>
+                </td>
+                <td style="padding: 1rem;">${a.observaciones || '-'}</td>
+            </tr>
+        `).join('');
+    } catch (error) {
+        console.error('Error cargando asistencias:', error);
+        tbody.innerHTML = '<tr style="text-align: center; padding: 2rem; color: #ef4444;"><td colspan="4">Error al cargar asistencias</td></tr>';
+    }
+}
+
+async function loadPagos() {
+    const tbody = document.getElementById('pagosTableBody');
+    if (!tbody) return;
+
+    try {
+        const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
+        if (!currentUser) return;
+
+        // Obtener estado de pagos del documento de usuario
+        const userRef = doc(db, 'users', currentUser.id);
+        const userSnap = await getDoc(userRef);
+        const userData = userSnap.exists() ? userSnap.data() : {};
+        const estadoPagos = userData.estadoPagos || 'pagos_al_dia';
+
+        // Calcular totales básicos
+        const saldoActual = userData.saldoActual || 0;
+        const totalPagado = userData.totalPagado || 0;
+        const totalPendiente = Math.max(0, saldoActual - totalPagado);
+
+        document.getElementById('saldoActual').textContent = saldoActual > 0 ? `$${saldoActual.toFixed(2)}` : '$0.00';
+        document.getElementById('totalPagado').textContent = totalPagado > 0 ? `$${totalPagado.toFixed(2)}` : '$0.00';
+        document.getElementById('totalPendiente').textContent = totalPendiente > 0 ? `$${totalPendiente.toFixed(2)}` : '$0.00';
+
+        // Buscar pagos individuales si existen
+        const pagosSnap = await getDocs(query(
+            collection(db, 'pagos'),
+            where('estudianteId', '==', currentUser.id),
+            orderBy('fecha', 'desc'),
+            limit(20)
+        ));
+
+        if (pagosSnap.empty) {
+            tbody.innerHTML = '<tr style="text-align: center; padding: 2rem; color: #94a3b8;"><td colspan="5">No hay transacciones registradas</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = pagosSnap.docs.map(d => {
+            const pago = d.data();
+            return `
+                <tr>
+                    <td style="padding: 1rem;">${pago.fecha ? new Date(pago.fecha.seconds || pago.fecha).toLocaleDateString('es-ES') : 'N/A'}</td>
+                    <td style="padding: 1rem;">${pago.concepto || 'Pago'}</td>
+                    <td style="padding: 1rem; text-align: right; font-weight: 600;">$${(pago.monto || 0).toFixed(2)}</td>
+                    <td style="padding: 1rem; text-align: center;">
+                        <span style="padding: 0.25rem 0.75rem; border-radius: 9999px; font-size: 0.85rem; font-weight: 600; background: ${pago.estado === 'pagado' ? '#dcfce7' : '#fef3c7'}; color: ${pago.estado === 'pagado' ? '#166534' : '#92400e'};">
+                            ${pago.estado === 'pagado' ? '✅ Pagado' : '⏳ Pendiente'}
+                        </span>
+                    </td>
+                    <td style="padding: 1rem;">${pago.referencia || '-'}</td>
+                </tr>
+            `;
+        }).join('');
+    } catch (error) {
+        console.error('Error cargando pagos:', error);
+        tbody.innerHTML = '<tr style="text-align: center; padding: 2rem; color: #ef4444;"><td colspan="5">Error al cargar pagos</td></tr>';
     }
 }
 
@@ -2328,13 +2449,15 @@ function renderMateriales() {
 }
 
 function markAsDownloaded(materialId) {
-    // Marcar como descargado/visto
+    // Marcar como descargado/visto y completado
     localStorage.setItem(`material-${materialId}-downloaded`, 'true');
+    localStorage.setItem(`material-${materialId}-completed`, 'true');
 
     // Registrar la fecha de último acceso
     localStorage.setItem(`material-${materialId}-lastAccess`, new Date().toISOString());
 
-    // Opcional: enviar analytics o tracking
+    // Actualizar dashboard si está visible
+    updateDashboard();
 }
 
 function isValidUrl(url) {
@@ -5933,11 +6056,12 @@ function calcularProgresoGeneral() {
  */
 function registrarActividad(tipo, datos) {
     try {
+        const now = new Date();
         const actividad = {
-            tipo: tipo, // 'clase_vista', 'actividad_completada', 'video_visto', etc.
+            tipo: tipo,
             datos: datos,
             timestamp: Date.now(),
-            fecha: new Date().toISOString()
+            fecha: now.toISOString()
         };
         
         // Guardar en localStorage
@@ -5950,6 +6074,11 @@ function registrarActividad(tipo, datos) {
         }
         
         localStorage.setItem('actividades_usuario', JSON.stringify(actividades));
+        
+        // Marcar logro Búho Nocturno si la actividad es después de las 10 PM
+        if (now.getHours() >= 22) {
+            localStorage.setItem('nightOwlUnlocked', 'true');
+        }
         
         // Guardar en Firestore si es posible
         guardarActividadEnFirestore(actividad);
@@ -8402,6 +8531,36 @@ function openImageModal(imageUrl, title) {
             return { level, currentXP, xpForNextLevel, progress };
         }
         
+        function getLoginStreak() {
+            const streak = parseInt(localStorage.getItem('loginStreak') || '0');
+            const lastLogin = localStorage.getItem('lastLoginDate');
+            const today = new Date().toDateString();
+            const yesterday = new Date(Date.now() - 86400000).toDateString();
+            
+            if (lastLogin === today) return streak;
+            if (lastLogin === yesterday) return streak;
+            return 0;
+        }
+        
+        function updateLoginStreak() {
+            const today = new Date().toDateString();
+            const lastLogin = localStorage.getItem('lastLoginDate');
+            let streak = parseInt(localStorage.getItem('loginStreak') || '0');
+            
+            if (lastLogin === today) return streak;
+            
+            const yesterday = new Date(Date.now() - 86400000).toDateString();
+            if (lastLogin === yesterday) {
+                streak++;
+            } else {
+                streak = 1;
+            }
+            
+            localStorage.setItem('lastLoginDate', today);
+            localStorage.setItem('loginStreak', streak.toString());
+            return streak;
+        }
+        
         async function loadGamificacionStats() {
             try {
                 
@@ -8630,6 +8789,17 @@ function openImageModal(imageUrl, title) {
                 const puntos = userDoc.data()?.puntos || 0;
                 const { level } = calculateLevel(puntos);
                 
+                // Calcular logros especiales
+                const today = new Date().toDateString();
+                const lastLogin = localStorage.getItem('lastLoginDate');
+                const loginHour = parseInt(localStorage.getItem('lastLoginHour') || '23');
+                const earlyBird = lastLogin === today && loginHour < 8;
+                
+                const nightOwl = localStorage.getItem('nightOwlUnlocked') === 'true';
+                
+                const streak = getLoginStreak();
+                const weekStreak = streak >= 7;
+                
                 // Sistema completo de logros
                 const allAchievements = [
                     {
@@ -8729,7 +8899,7 @@ function openImageModal(imageUrl, title) {
                         icono: 'fas fa-sun',
                         color: '#fbbf24',
                         gradient: 'linear-gradient(135deg, #fbbf24, #f59e0b)',
-                        unlocked: false, // Lógica especial
+                        unlocked: earlyBird,
                         requirement: 'Inicia sesión antes de las 8 AM'
                     },
                     {
@@ -8739,7 +8909,7 @@ function openImageModal(imageUrl, title) {
                         icono: 'fas fa-moon',
                         color: '#6366f1',
                         gradient: 'linear-gradient(135deg, #6366f1, #4f46e5)',
-                        unlocked: false, // Lógica especial
+                        unlocked: nightOwl,
                         requirement: 'Estudia después de las 10 PM'
                     },
                     {
@@ -8749,7 +8919,7 @@ function openImageModal(imageUrl, title) {
                         icono: 'fas fa-calendar-check',
                         color: '#14b8a6',
                         gradient: 'linear-gradient(135deg, #14b8a6, #0d9488)',
-                        unlocked: false, // Requiere implementación de racha
+                        unlocked: weekStreak,
                         requirement: 'Accede 7 días consecutivos'
                     }
                 ];

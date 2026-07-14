@@ -672,6 +672,24 @@
                         console.log('💾 Guardando en sessionStorage:', currentUser);
                         sessionStorage.setItem('currentUser', JSON.stringify(currentUser));
                         console.log('✅ SessionStorage guardado correctamente');
+                        
+                        // Actualizar login streak para gamificación
+                        const today = new Date().toDateString();
+                        const yesterday = new Date(Date.now() - 86400000).toDateString();
+                        const lastLogin = localStorage.getItem('lastLoginDate');
+                        let streak = parseInt(localStorage.getItem('loginStreak') || '0');
+                        const loginHour = new Date().getHours();
+                        
+                        if (lastLogin !== today) {
+                            if (lastLogin === yesterday) {
+                                streak++;
+                            } else {
+                                streak = 1;
+                            }
+                            localStorage.setItem('lastLoginDate', today);
+                            localStorage.setItem('loginStreak', streak.toString());
+                            localStorage.setItem('lastLoginHour', loginHour.toString());
+                        }
 
                         // Para admins, guardar el ID token de Firebase para operaciones privilegiadas
                         if (userData.role === 'admin') {
