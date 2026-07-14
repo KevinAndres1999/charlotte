@@ -353,6 +353,11 @@ async function submitCuestionario(cuestionarioId) {
     }
     const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
     try {
+        if (!currentUser || !currentUser.email) {
+            alert('No estás autenticado. Por favor inicia sesión e intenta nuevamente.');
+            return;
+        }
+
         await addDoc(collection(db, 'respuestasCuestionarios'), {
             cuestionarioId,
             estudianteId: currentUser.email,
@@ -369,7 +374,7 @@ async function submitCuestionario(cuestionarioId) {
         loadCuestionarios();
     } catch (error) {
         console.error('Error submitting cuestionario:', error);
-        alert('Error al enviar las respuestas');
+        alert('Error al enviar las respuestas. ' + (error && error.message ? error.message : 'Intenta de nuevo.'));
     }
 }
 

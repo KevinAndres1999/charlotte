@@ -1001,7 +1001,7 @@
 // =================== IMPORTS ===================
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-app.js';
 import { getAuth, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-auth.js';
-import { getFirestore, doc, getDoc, setDoc, collection, query, where, getDocs } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-firestore.js';
+import { getFirestore, doc, getDoc, setDoc, collection, query, where, getDocs, updateDoc, runTransaction } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-firestore.js';
 
 // =================== CONFIGURACIÓN ===================
 const firebaseConfig = window.FIREBASE_CONFIG;
@@ -2180,6 +2180,7 @@ window.submitQuiz = async function() {
                     (blanks[i]||'').trim().toLowerCase() === e.trim().toLowerCase()
                 );
                 detalles.respuestasCorrectas = esperadas;
+                detalles.respuestaCorrecta = esperadas;
 
             } else if (tipo === 'relacionar') {
                 const pares = pregunta.pares || [];
@@ -2209,6 +2210,7 @@ window.submitQuiz = async function() {
                 const respOrden = resp || [];
                 esCorrecta = itemsCorrectos.length > 0 && itemsCorrectos.every((item, i) => item === respOrden[i]);
                 detalles.itemsCorrectos = itemsCorrectos;
+                detalles.respuestaCorrecta = itemsCorrectos;
 
             } else { // escritura_libre / open
                 preguntasAbiertas.push({
@@ -2291,8 +2293,9 @@ window.submitQuiz = async function() {
                 console.log('Puntos por cuestionario:', puntosPorCuestionario);
             }
             
-            const userRef = doc(db, 'users', currentUser.email);
-            console.log('Iniciando transacción para usuario:', currentUser.email);
+            const userId = currentUser.id || currentUser.email;
+            const userRef = doc(db, 'users', userId);
+            console.log('Iniciando transacción para usuario:', userId);
             
             await runTransaction(db, async (transaction) => {
                 const userDoc = await transaction.get(userRef);
@@ -2325,7 +2328,8 @@ window.submitQuiz = async function() {
             // Si la transacción falló, intentar actualizar directamente
             try {
                 console.log('Intentando actualización directa (sin transacción)...');
-                const userRef = doc(db, 'users', currentUser.email);
+                const userId = currentUser.id || currentUser.email;
+                const userRef = doc(db, 'users', userId);
                 const userDoc = await getDoc(userRef);
                 
                 if (userDoc.exists()) {
@@ -2352,6 +2356,17 @@ window.submitQuiz = async function() {
         // Mostrar resultado con interfaz premium
         const calificacion = respuestasData.calificacion || respuestasData.calificacionAutomatica;
         mostrarResultadoPremium(respuestasData, puntosPorCuestionario, puntosOtorgados);
+
+        // Marcar para que al volver a la lista de cuestionarios se abra la revisión automáticamente
+        try {
+            sessionStorage.setItem('reviewAfterRedirect', JSON.stringify({ id: currentQuiz.id, tipo: 'cuestionario' }));
+            // Esperar un momento para que el usuario vea el resultado y luego redirigir al listado
+            setTimeout(() => {
+                window.location.href = 'estudiante.html';
+            }, 1200);
+        } catch (e) {
+            console.warn('No se pudo establecer reviewAfterRedirect en sessionStorage:', e);
+        }
         
     } catch (error) {
         console.error('Error submitting quiz:', error);

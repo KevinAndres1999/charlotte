@@ -26,6 +26,37 @@ let allApprovedUsers = [];
 let modoSeleccionMasiva = false;
 let usuariosSeleccionados = new Set();
 
+function normalizeStudentRole(user) {
+    if (!user) return user;
+    if (!user.role && user.rol) {
+        user.role = user.rol === 'estudiante' ? 'student' : user.rol;
+    }
+    return user;
+}
+
+function isStudentRecord(user) {
+    if (!user) return false;
+    const role = (user.role || user.rol || '').toString().toLowerCase();
+    const status = (user.status || '').toString().toLowerCase();
+
+    if (role === 'admin' || status === 'admin' || role === 'system' || role === 'superadmin') {
+        return false;
+    }
+
+    if (role === 'student' || role === 'estudiante' || role === 'user') {
+        return true;
+    }
+
+    if (status === 'cursando' || status === 'active' || status === 'activo' || status === 'approved' || status === 'aprobado') {
+        return true;
+    }
+
+    return false;
+}
+
+window.esEstudiante = isStudentRecord;
+window.isStudentRecord = isStudentRecord;
+
 // Función para cargar usuarios pendientes
 async function loadUsuariosPendientes() {
     try {
@@ -47,8 +78,7 @@ async function loadUsuariosPendientes() {
                 if (pendingUser.email) {
                     const existingQuery = await getDocs(query(
                         collection(db, 'users'),
-                        where('email', '==', pendingUser.email),
-                        where('role', '==', 'student')
+                        where('email', '==', pendingUser.email)
                     ));
                     
                     if (!existingQuery.empty) {
@@ -89,12 +119,11 @@ async function loadUsuariosAprobados() {
     try {
         console.log('🔄 Iniciando carga de usuarios aprobados...');
 
-        const snapshot = await getDocs(query(collection(db, 'users'), where('role', '==', 'student')));
+        const snapshot = await getDocs(collection(db, 'users'));
 
-        let users = snapshot.docs.map(doc => ({
-            id: doc.id,
-            ...doc.data()
-        }));
+        let users = snapshot.docs
+            .map(doc => normalizeStudentRole({ id: doc.id, ...doc.data() }))
+            .filter(isStudentRecord);
 
         // Filtrar duplicados basados en email
         const uniqueUsers = {};
@@ -376,8 +405,7 @@ async function confirmarAprobacion(id) {
 
         // Verificar si el usuario ya existe en la colección users
         const existingUserQuery = await getDocs(query(collection(db, 'users'),
-            where('email', '==', data.email),
-            where('role', '==', 'student')
+            where('email', '==', data.email)
         ));
 
         if (!existingUserQuery.empty) {
@@ -1103,6 +1131,7 @@ window.renderApprovedUsers = renderApprovedUsers;
 window.filterUsuarios = filterUsuarios;
 window.actualizarDashboardUsuarios = actualizarDashboardUsuarios;
 window.renderProgramDistribution = renderProgramDistribution;
+window.esEstudiante = isStudentRecord;
 
 console.log('✅ Módulo de Usuarios cargado completamente');
 console.log('✅ Funciones expuestas globalmente:', {
@@ -1154,6 +1183,8 @@ const usuariosModule = {
         window.filterUsuarios = filterUsuarios;
         window.actualizarDashboardUsuarios = actualizarDashboardUsuarios;
         window.renderProgramDistribution = renderProgramDistribution;
+        window.esEstudiante = isStudentRecord;
+        window.isStudentRecord = isStudentRecord;
         console.log('✅ Módulo usuarios inicializado - funciones disponibles globalmente');
     }
 };

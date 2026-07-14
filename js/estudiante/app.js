@@ -243,6 +243,30 @@ document.addEventListener('DOMContentLoaded', function() {
             }
         }, 1000); // Pequeño delay para asegurar que Firebase esté completamente inicializado
     }
+
+    // Si venimos de enviar un cuestionario y queremos abrir la revisión automáticamente
+    try {
+        const review = sessionStorage.getItem('reviewAfterRedirect');
+        if (review) {
+            const info = JSON.parse(review);
+            // Limpiar antes de navegar para no repetir
+            sessionStorage.removeItem('reviewAfterRedirect');
+            // Esperar un pequeño delay para que la UI esté lista
+            setTimeout(() => {
+                try {
+                    if (typeof window.mostrarRespuestasModal === 'function') {
+                        window.mostrarRespuestasModal(info.id, info.tipo || 'cuestionario');
+                    } else if (typeof window.verRespuestasCuestionario === 'function') {
+                        window.verRespuestasCuestionario(info.id, info.tipo || 'cuestionario');
+                    }
+                } catch (e) {
+                    console.error('Error opening review after redirect:', e);
+                }
+            }, 800);
+        }
+    } catch (e) {
+        console.warn('No se pudo procesar reviewAfterRedirect:', e);
+    }
 });
 
 // Limpiar historial para evitar volver a login con botón atrás
@@ -334,11 +358,12 @@ function volverDesdeClaseViewer() {
     if (window.history.length > 1) {
         window.history.back();
     } else {
-        // Si no hay historial, ir directamente a clases
-        showSectionV2('clases');
-        window.loadClases();
+        // Si no hay historial, ir a clases directamente
+        showSection(sectionToReturn);
     }
 }
+
+window.volverDesdeClaseViewer = volverDesdeClaseViewer;
 function getVideoId(url) {
     const match = url.match(/(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/);
     return match ? match[1] : null;
@@ -646,6 +671,35 @@ async function loadDashboardStats() {
             // Usar datos vacíos si falla la conexión
         }
 
+        // Consultar Firestore para obtener IDs de contenido completado
+        let completedCuestionarioIds = new Set();
+        let completedEvaluacionIds = new Set();
+        let completedActividadIds = new Set();
+        try {
+            const [cuestionariosSnapshot, evaluacionesSnapshot, entregasSnapshot] = await Promise.all([
+                getDocs(query(collection(db, 'respuestasCuestionarios'), where('estudianteId', '==', currentUser.email))),
+                getDocs(query(collection(db, 'respuestasEvaluaciones'), where('estudianteId', '==', currentUser.email))),
+                getDocs(query(collection(db, 'entregas'), where('estudianteId', '==', currentUser.email)))
+            ]);
+            
+            cuestionariosSnapshot.forEach(doc => {
+                const data = doc.data();
+                if (data.cuestionarioId) completedCuestionarioIds.add(data.cuestionarioId);
+            });
+            
+            evaluacionesSnapshot.forEach(doc => {
+                const data = doc.data();
+                if (data.evaluacionId || data.cuestionarioId) completedEvaluacionIds.add(data.evaluacionId || data.cuestionarioId);
+            });
+            
+            entregasSnapshot.forEach(doc => {
+                const data = doc.data();
+                if (data.actividadId) completedActividadIds.add(data.actividadId);
+            });
+        } catch (error) {
+            console.warn('Error loading completion data from Firestore:', error);
+        }
+
         // Procesar clases
         let filteredClasesCount = 0;
         let completedClasesCount = 0;
@@ -702,7 +756,7 @@ async function loadDashboardStats() {
         todasActividades.forEach(item => {
             if (shouldIncludeItem(item, 'actividad')) {
                 filteredActividadesCount++;
-                if (isCompleted('actividad', item.id)) {
+                if (isCompleted('actividad', item.id) || completedActividadIds.has(item.id)) {
                     completedActividadesCount++;
                 }
             } else {
@@ -748,7 +802,7 @@ async function loadDashboardStats() {
         cuestionariosData.forEach(item => {
             if (shouldIncludeItem(item, 'cuestionario')) {
                 filteredCuestionariosCount++;
-                if (isCompleted('cuestionario', item.id)) {
+                if (isCompleted('cuestionario', item.id) || completedCuestionarioIds.has(item.id)) {
                     completedCuestionariosCount++;
                 }
             }
@@ -766,7 +820,7 @@ async function loadDashboardStats() {
         evaluacionesData.forEach(item => {
             if (shouldIncludeItem(item, 'evaluacion')) {
                 filteredEvaluacionesCount++;
-                if (isCompleted('evaluacion', item.id)) {
+                if (isCompleted('evaluacion', item.id) || completedEvaluacionIds.has(item.id)) {
                     completedEvaluacionesCount++;
                 }
             }
@@ -1085,32 +1139,41 @@ let preguntasOriginalesMap = new Map(); // Mapa global de preguntas originales
 
 // Función para recalcular calificación (igual que admin.html)
 function recalcularCalificacion(respuestas, preguntas) {
-    if (!respuestas || !preguntas || preguntas.length === 0) {
-        return null;
-    }
-    
+    if (!respuestas || !preguntas || preguntas.length === 0) return null;
+
+    // Normalizador simple para comparar índices que pueden venir como string/number
+    const normalize = (v) => {
+        if (v === null || v === undefined) return null;
+        if (Array.isArray(v)) return v.map(normalize);
+        if (typeof v === 'object') return v;
+        return String(v).trim();
+    };
+
     let correctas = 0;
     preguntas.forEach((pregunta, idx) => {
         const respuestaEstudiante = respuestas[idx];
         const textoPregunta = (pregunta.texto || pregunta.pregunta || '').trim().toLowerCase();
-        
+
         // Buscar respuesta correcta: primero en la pregunta, luego en el mapa global
-        let respuestaCorrectaIdx = pregunta.respuesta !== undefined ? pregunta.respuesta : 
+        let respuestaCorrectaIdx = pregunta.respuesta !== undefined ? pregunta.respuesta :
                                    (pregunta.correcta !== undefined ? pregunta.correcta : null);
-        
+
         if (respuestaCorrectaIdx === null || respuestaCorrectaIdx === undefined) {
             const preguntaOriginal = preguntasOriginalesMap.get(textoPregunta);
             if (preguntaOriginal) {
                 respuestaCorrectaIdx = preguntaOriginal.correcta;
             }
         }
-        
-        
-        if (respuestaEstudiante === respuestaCorrectaIdx) {
+
+        const a = normalize(respuestaEstudiante);
+        const b = normalize(respuestaCorrectaIdx);
+
+        // Comparar como strings para tolerar '0' vs 0, etc.
+        if (a !== null && b !== null && a === b) {
             correctas++;
         }
     });
-    
+
     const resultado = Math.round((correctas / preguntas.length) * 100);
     return resultado;
 }
@@ -1251,16 +1314,32 @@ async function loadCuestionarios() {
                 allCuestionarios.forEach(cuestionario => {
                     const clave = `${currentUser.email}_${cuestionario.id}`;
                     const misRespuestas = respuestasMap[clave] || [];
-                    cuestionario.intentosRealizados = misRespuestas.length;
+
+                    // Determinar número de intentos: preferir el mayor numeroIntento reportado,
+                    // si no existe, usar la cantidad de documentos encontrados (caso histórico con addDoc)
+                    const maxNumeroIntento = misRespuestas.reduce((m, r) => {
+                        const n = r.numeroIntento || r.numeroRespuesta || 0;
+                        return Math.max(m, n);
+                    }, 0);
+                    cuestionario.intentosRealizados = maxNumeroIntento > 0 ? maxNumeroIntento : misRespuestas.length;
+
                     if (misRespuestas.length > 0) {
                         cuestionario.isCompleted = true;
-                        cuestionario.respuestas = misRespuestas;
+                        // Elegir la respuesta más reciente por fecha (campo preferido: fechaEnvio, fechaRespuesta)
+                        const ultimaRespuesta = misRespuestas.reduce((a, b) => {
+                            const ta = a.fechaEnvio || a.fechaRespuesta || a.fechaCalificacion || 0;
+                            const tb = b.fechaEnvio || b.fechaRespuesta || b.fechaCalificacion || 0;
+                            return new Date(ta) >= new Date(tb) ? a : b;
+                        }, misRespuestas[0]);
+
+                        cuestionario.respuestas = ultimaRespuesta;
                         cuestionario.progress = 100;
-                        
+
                         // PRE-CALCULAR la calificación usando el mismo método que admin.html
-                        const ultimaRespuesta = misRespuestas[misRespuestas.length - 1];
                         if (ultimaRespuesta.respuestas && cuestionario.preguntas) {
                             cuestionario.calificacionRecalculada = recalcularCalificacion(ultimaRespuesta.respuestas, cuestionario.preguntas);
+                        } else {
+                            cuestionario.calificacionRecalculada = null;
                         }
                     } else {
                         cuestionario.isCompleted = false;
@@ -1570,19 +1649,71 @@ async function verRespuestasCuestionario(cuestionarioId, tipo) {
                     todasLasPreguntasCuestionarios.push({
                         texto: (p.texto || p.pregunta || '').trim().toLowerCase(),
                         opciones: p.opciones || [],
-                        correcta: p.correcta !== undefined ? p.correcta : (p.respuesta !== undefined ? p.respuesta : null)
+                        // Considerar múltiples nombres de campo donde puede guardarse la respuesta correcta
+                        correcta: p.respuestaCorrecta !== undefined ? p.respuestaCorrecta : (p.respuesta !== undefined ? p.respuesta : (p.correcta !== undefined ? p.correcta : null))
                     });
                 });
             }
         });
         
-        if (cuestionarioData.preguntas && cuestionarioData.preguntas.length > 0 && respuestaData.respuestas) {
+        // PRIORIDAD: si la respuesta guardada ya incluye `preguntasDetalladas`, usarla
+        if (respuestaData.preguntasDetalladas && respuestaData.preguntasDetalladas.length > 0) {
+            console.log('DEBUG_RECALC: usando preguntasDetalladas guardadas en la respuesta');
+            preguntasRecalculadas = respuestaData.preguntasDetalladas.map((p, index) => {
+                const preguntaOriginal = cuestionarioData.preguntas && cuestionarioData.preguntas[index] ? cuestionarioData.preguntas[index] : {};
+                const tipoInferido = p.tipo || preguntaOriginal.tipo || (() => {
+                    if (p.pares) return 'relacionar';
+                    if (p.elementos && p.categorias) return 'clasificar';
+                    if (p.itemsCorrectos || p.items) return 'ordenar';
+                    if (p.respuestaCorrecta === true || p.respuestaCorrecta === false || typeof p.respuestaEstudiante === 'boolean') return 'verdadero_falso';
+                    if (p.respuestasCorrectas) return 'completar';
+                    return 'multiple';
+                })();
+                const tipo = tipoInferido || 'multiple';
+                const opciones = p.opciones || preguntaOriginal.opciones || [];
+                const respuestaEstudianteRaw = p.respuestaEstudiante !== undefined ? p.respuestaEstudiante : (p.respuesta !== undefined ? p.respuesta : (p.respuestaEstudianteIdx !== undefined ? p.respuestaEstudianteIdx : null));
+                const respuestaCorrectaRaw = p.respuestaCorrecta !== undefined ? p.respuestaCorrecta : (p.respuestaCorrectaIdx !== undefined ? p.respuestaCorrectaIdx : (p.respuestaCorrectaTexto !== undefined ? p.respuestaCorrectaTexto : null));
+
+                const isOptionIndex = (value) => value !== null && value !== undefined && (typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value)));
+                const formatAnswer = (value) => {
+                    if (value === null || value === undefined) return 'Sin respuesta';
+                    if (typeof value === 'boolean') return value ? 'Verdadero' : 'Falso';
+                    if (Array.isArray(value)) return value.length ? value.map(v => typeof v === 'object' ? JSON.stringify(v) : String(v)).join(', ') : 'Sin respuesta';
+                    if (typeof value === 'object') return JSON.stringify(value);
+                    return String(value);
+                };
+
+                const respuestaEstudianteIndex = isOptionIndex(respuestaEstudianteRaw) ? Number(respuestaEstudianteRaw) : undefined;
+                const respuestaCorrectaIndex = isOptionIndex(respuestaCorrectaRaw) ? Number(respuestaCorrectaRaw) : undefined;
+
+                return {
+                    pregunta: p.pregunta || p.texto || preguntaOriginal.pregunta || preguntaOriginal.texto || `Pregunta ${index + 1}`,
+                    opciones: opciones,
+                    respuestaEstudiante: respuestaEstudianteRaw,
+                    respuestaEstudianteIdx: respuestaEstudianteIndex,
+                    respuestaCorrecta: respuestaCorrectaRaw,
+                    respuestaCorrectaIdx: respuestaCorrectaIndex,
+                    correcta: p.correcta === true || p.correcta === 'true' || p.correcta === 1 || p.correcta === '1',
+                    tipo: tipo,
+                    pares: p.pares || preguntaOriginal.pares || [],
+                    derechas: p.derechas || preguntaOriginal.derechas || (preguntaOriginal.pares ? preguntaOriginal.pares.map(item => item.derecha) : []),
+                    categorias: p.categorias || preguntaOriginal.categorias || [],
+                    elementos: p.elementos || preguntaOriginal.elementos || [],
+                    itemsCorrectos: p.itemsCorrectos || p.items || preguntaOriginal.itemsCorrectos || preguntaOriginal.items || [],
+                    respuestasCorrectas: p.respuestasCorrectas || preguntaOriginal.respuestas || []
+                };
+            });
+            correctasCount = preguntasRecalculadas.filter(p => p.correcta === true || p.correcta === 'true' || p.correcta === 1 || p.correcta === '1').length;
+        } else if (cuestionarioData.preguntas && cuestionarioData.preguntas.length > 0 && respuestaData.respuestas) {
+            console.log('DEBUG_RECALC: respuestaData.respuestas:', respuestaData.respuestas);
+            console.log('DEBUG_RECALC: respuestaData.preguntasDetalladas (if any):', respuestaData.preguntasDetalladas);
             cuestionarioData.preguntas.forEach((pregunta, index) => {
                 const textoPregunta = (pregunta.texto || pregunta.pregunta || '').trim().toLowerCase();
                 
                 // Buscar la respuesta correcta: primero en la pregunta, luego en cuestionarios
-                let respuestaCorrectaIdx = pregunta.respuesta !== undefined ? pregunta.respuesta : 
-                                           (pregunta.correcta !== undefined ? pregunta.correcta : null);
+                // Consider various possible fields for the stored correct answer
+                let respuestaCorrectaIdx = pregunta.respuestaCorrecta !== undefined ? pregunta.respuestaCorrecta :
+                                           (pregunta.respuesta !== undefined ? pregunta.respuesta : (pregunta.correcta !== undefined ? pregunta.correcta : null));
                 
                 // Si no encontramos la respuesta en la evaluación, buscar en cuestionarios
                 if (respuestaCorrectaIdx === null || respuestaCorrectaIdx === undefined) {
@@ -1592,26 +1723,56 @@ async function verRespuestasCuestionario(cuestionarioId, tipo) {
                     }
                 }
                 
-                const respuestaEstudianteIdx = respuestaData.respuestas[index];
-                
-                // Comparar índices para determinar si es correcta (igual que admin)
-                const esCorrecta = respuestaEstudianteIdx === respuestaCorrectaIdx;
+                // Extraer la respuesta del estudiante; muchos registros la guardan como
+                // { tipo: '...', valor: ... } o { tipo: 'completar', valor: [...] }
+                let respuestaEstudianteIdx = null;
+                try {
+                    const rawResp = Array.isArray(respuestaData.respuestas) ? respuestaData.respuestas[index] : (respuestaData.respuestas && typeof respuestaData.respuestas === 'object' ? respuestaData.respuestas[index] : undefined);
+                    if (rawResp && typeof rawResp === 'object' && rawResp.valor !== undefined) {
+                        respuestaEstudianteIdx = rawResp.valor;
+                    } else {
+                        respuestaEstudianteIdx = rawResp;
+                    }
+                } catch (e) {
+                    respuestaEstudianteIdx = respuestaData.respuestas[index];
+                }
+
+                // Normalizar y comparar (soporta índices almacenados como strings, arrays, booleans)
+                const normalize = (v) => {
+                    if (v === null || v === undefined) return null;
+                    if (Array.isArray(v)) return v.map(normalize);
+                    if (typeof v === 'object') return JSON.stringify(v);
+                    if (typeof v === 'boolean') return v;
+                    return String(v).trim();
+                };
+                const a = normalize(respuestaEstudianteIdx);
+                const b = normalize(respuestaCorrectaIdx);
+                const esCorrecta = (a !== null && b !== null && a === b);
+                console.log(`DEBUG_RECALC Q${index+1}: pregunta="${textoPregunta}" estudiante=`, respuestaEstudianteIdx, 'normalized=', a, 'correcta=', respuestaCorrectaIdx, 'normalized=', b, '=>', esCorrecta);
                 
                 if (esCorrecta) {
                     correctasCount++;
                 }
                 
                 // Obtener textos de las respuestas
-                let textoRespuestaEstudiante = 'Sin respuesta';
-                let textoRespuestaCorrecta = 'Sin respuesta correcta';
-                
+                const formatAnswer = (value) => {
+                    if (value === null || value === undefined) return 'Sin respuesta';
+                    if (typeof value === 'boolean') return value ? 'Verdadero' : 'Falso';
+                    if (Array.isArray(value)) return value.length ? value.map(v => (v === null || v === undefined) ? 'Sin respuesta' : (typeof v === 'object' ? JSON.stringify(v) : String(v))).join(', ') : 'Sin respuesta';
+                    if (typeof value === 'object') return JSON.stringify(value);
+                    return String(value);
+                };
+
+                let textoRespuestaEstudiante = formatAnswer(respuestaEstudianteIdx);
+                let textoRespuestaCorrecta = formatAnswer(respuestaCorrectaIdx);
+
                 if (pregunta.opciones && Array.isArray(pregunta.opciones)) {
-                    textoRespuestaEstudiante = (respuestaEstudianteIdx !== undefined && respuestaEstudianteIdx !== null && pregunta.opciones[respuestaEstudianteIdx]) 
-                        ? pregunta.opciones[respuestaEstudianteIdx] 
-                        : 'Sin respuesta';
-                    textoRespuestaCorrecta = (respuestaCorrectaIdx !== undefined && respuestaCorrectaIdx !== null && pregunta.opciones[respuestaCorrectaIdx]) 
-                        ? pregunta.opciones[respuestaCorrectaIdx] 
-                        : 'Sin respuesta correcta';
+                    textoRespuestaEstudiante = (respuestaEstudianteIdx !== undefined && respuestaEstudianteIdx !== null && pregunta.opciones[respuestaEstudianteIdx] !== undefined)
+                        ? pregunta.opciones[respuestaEstudianteIdx]
+                        : textoRespuestaEstudiante;
+                    textoRespuestaCorrecta = (respuestaCorrectaIdx !== undefined && respuestaCorrectaIdx !== null && pregunta.opciones[respuestaCorrectaIdx] !== undefined)
+                        ? pregunta.opciones[respuestaCorrectaIdx]
+                        : textoRespuestaCorrecta;
                 }
                 
                 preguntasRecalculadas.push({
@@ -1630,21 +1791,59 @@ async function verRespuestasCuestionario(cuestionarioId, tipo) {
             correctasCount = preguntasRecalculadas.filter(p => p.correcta === true).length;
         }
         
-        const calificacionRecalculada = preguntasRecalculadas.length > 0 
-            ? Math.round((correctasCount / preguntasRecalculadas.length) * 100) 
+        // Calcular solo con preguntas auto-corrigibles (excluir 'escritura_libre' y 'open')
+        const totalAutoGradable = preguntasRecalculadas.length > 0
+            ? preguntasRecalculadas.filter(p => (p.tipo || '').toString() !== 'escritura_libre' && (p.tipo || '').toString() !== 'open').length
+            : 0;
+        const calificacionRecalculada = totalAutoGradable > 0
+            ? Math.round((correctasCount / totalAutoGradable) * 100)
             : 0;
         
         // Generar HTML de las preguntas
         function generarHTMLPregunta(pregunta, index) {
-            const esCorrecta = pregunta.correcta;
-            const statusIcon = esCorrecta === true ? '✅' : '❌';
-            const statusText = esCorrecta === true ? 'Correcta' : 'Incorrecta';
+            const normalizeBoolean = (value) => {
+                if (value === true || value === 'true' || value === 1 || value === '1') return true;
+                if (value === false || value === 'false' || value === 0 || value === '0') return false;
+                return null;
+            };
+            const formatAnswer = (value) => {
+                if (value === null || value === undefined) return 'Sin respuesta';
+                if (typeof value === 'boolean') return value ? 'Verdadero' : 'Falso';
+                if (Array.isArray(value)) return value.length ? value.map(v => formatAnswer(v)).join(', ') : 'Sin respuesta';
+                if (typeof value === 'object') return JSON.stringify(value);
+                return String(value);
+            };
+            const resolveOptionIndex = (value, opciones) => {
+                if (!Array.isArray(opciones) || opciones.length === 0) return undefined;
+                if (value === null || value === undefined) return undefined;
+                if (typeof value === 'number') {
+                    return Number.isInteger(value) && value >= 0 && value < opciones.length ? value : undefined;
+                }
+                if (typeof value === 'string') {
+                    if (/^\d+$/.test(value)) {
+                        const num = Number(value);
+                        return Number.isInteger(num) && num >= 0 && num < opciones.length ? num : undefined;
+                    }
+                    const found = opciones.findIndex(op => String(op).trim() === value.trim());
+                    if (found !== -1) return found;
+                }
+                return undefined;
+            };
+            const estudianteIndex = pregunta.respuestaEstudianteIdx !== undefined && pregunta.respuestaEstudianteIdx !== null
+                ? pregunta.respuestaEstudianteIdx
+                : resolveOptionIndex(pregunta.respuestaEstudiante, pregunta.opciones);
+            const correctaIndex = pregunta.respuestaCorrectaIdx !== undefined && pregunta.respuestaCorrectaIdx !== null
+                ? pregunta.respuestaCorrectaIdx
+                : resolveOptionIndex(pregunta.respuestaCorrecta, pregunta.opciones);
+            const esCorrecta = normalizeBoolean(pregunta.correcta) === true;
+            const statusIcon = esCorrecta ? '✅' : '❌';
+            const statusText = esCorrecta ? 'Correcta' : 'Incorrecta';
             const bgPregunta = esCorrecta ? '#f0fdf4' : '#fef2f2';
             const borderPregunta = esCorrecta ? '#10b981' : '#ef4444';
             const colorStatus = esCorrecta ? '#10b981' : '#ef4444';
             
             let opcionesHTML = '';
-            if (pregunta.opciones && pregunta.opciones.length > 0) {
+            if (pregunta.opciones && pregunta.opciones.length > 0 && pregunta.tipo !== 'completar' && pregunta.tipo !== 'ordenar' && pregunta.tipo !== 'relacionar' && pregunta.tipo !== 'clasificar') {
                 opcionesHTML = '<div style="display: grid; gap: 0.5rem;">';
                 pregunta.opciones.forEach((opcion, opIdx) => {
                     // Comparar directamente como lo hace el admin (sin parseInt)
@@ -1673,13 +1872,73 @@ async function verRespuestasCuestionario(cuestionarioId, tipo) {
                     '</div>';
                 });
                 opcionesHTML += '</div>';
+            } else if (pregunta.tipo === 'completar') {
+                const estudiante = Array.isArray(pregunta.respuestaEstudiante) ? pregunta.respuestaEstudiante : [];
+                const correcta = Array.isArray(pregunta.respuestasCorrectas) ? pregunta.respuestasCorrectas : [];
+                opcionesHTML = '<div style="display: grid; gap: 0.75rem;">';
+                opcionesHTML += '<div style="background: #f8fafc; border: 2px solid #e2e8f0; padding: 0.75rem; border-radius: 6px;"><strong>Tu respuesta:</strong><br>' + (estudiante.length ? estudiante.map((v, i) => '<div><strong>Blank ' + (i+1) + ':</strong> ' + (v || '<em>Sin respuesta</em>') + '</div>').join('') : '<div><em>Sin respuesta</em></div>') + '</div>';
+                opcionesHTML += '<div style="background: #d1fae5; border: 2px solid #10b981; padding: 0.75rem; border-radius: 6px;"><strong>Respuestas correctas:</strong><br>' + (correcta.length ? correcta.map((v, i) => '<div><strong>Blank ' + (i+1) + ':</strong> ' + v + '</div>').join('') : '<div><em>Sin respuesta correcta</em></div>') + '</div>';
+                opcionesHTML += '</div>';
+            } else if (pregunta.tipo === 'relacionar' && Array.isArray(pregunta.pares)) {
+                const estudiante = pregunta.respuestaEstudiante || {};
+                const pares = pregunta.pares;
+                const derechas = pregunta.derechas || pares.map(p => p.derecha);
+                opcionesHTML = '<div style="display: grid; gap: 0.75rem;">';
+                pares.forEach((par, i) => {
+                    const selectedIdx = estudiante[i];
+                    const selectedText = selectedIdx !== undefined && derechas[selectedIdx] ? derechas[selectedIdx] : '<em>Sin respuesta</em>';
+                    const correctoText = par.derecha;
+                    const isCorrect = selectedText === correctoText;
+                    opcionesHTML += '<div style="background: ' + (isCorrect ? '#d1fae5' : '#fee2e2') + '; border: 2px solid ' + (isCorrect ? '#10b981' : '#ef4444') + '; padding: 0.75rem; border-radius: 6px;">' +
+                        '<div><strong>' + par.izquierda + '</strong></div>' +
+                        '<div>Tu respuesta: ' + selectedText + '</div>' +
+                        '<div>Correcto: ' + correctoText + '</div>' +
+                    '</div>';
+                });
+                opcionesHTML += '</div>';
+            } else if (pregunta.tipo === 'clasificar' && Array.isArray(pregunta.elementos) && Array.isArray(pregunta.categorias)) {
+                const estudiante = pregunta.respuestaEstudiante || {};
+                opcionesHTML = '<div style="display: grid; gap: 0.75rem;">';
+                pregunta.elementos.forEach((el, i) => {
+                    const catIdx = estudiante[i];
+                    const catText = catIdx !== undefined && pregunta.categorias[catIdx] ? pregunta.categorias[catIdx] : '<em>Sin respuesta</em>';
+                    const correctoText = el.categoria || '<em>No definido</em>';
+                    const isCorrect = catText === correctoText;
+                    opcionesHTML += '<div style="background: ' + (isCorrect ? '#d1fae5' : '#fee2e2') + '; border: 2px solid ' + (isCorrect ? '#10b981' : '#ef4444') + '; padding: 0.75rem; border-radius: 6px;">' +
+                        '<div><strong>' + el.texto + '</strong></div>' +
+                        '<div>Tu categoría: ' + catText + '</div>' +
+                        '<div>Correcta: ' + correctoText + '</div>' +
+                    '</div>';
+                });
+                opcionesHTML += '</div>';
+            } else if (pregunta.tipo === 'ordenar') {
+                const estudiante = Array.isArray(pregunta.respuestaEstudiante) ? pregunta.respuestaEstudiante : [];
+                const correcto = Array.isArray(pregunta.itemsCorrectos) ? pregunta.itemsCorrectos : (Array.isArray(pregunta.items) ? pregunta.items : []);
+                opcionesHTML = '<div style="display: grid; gap: 0.75rem;">';
+                opcionesHTML += '<div style="background: #f8fafc; border: 2px solid #e2e8f0; padding: 0.75rem; border-radius: 6px;"><strong>Tu orden:</strong><br>' + (estudiante.length ? estudiante.map((item, i) => '<div>' + (i + 1) + '. ' + item + '</div>').join('') : '<div><em>Sin respuesta</em></div>') + '</div>';
+                opcionesHTML += '<div style="background: #d1fae5; border: 2px solid #10b981; padding: 0.75rem; border-radius: 6px;"><strong>Orden correcto:</strong><br>' + (correcto.length ? correcto.map((item, i) => '<div>' + (i + 1) + '. ' + item + '</div>').join('') : '<div><em>Sin respuesta correcta</em></div>') + '</div>';
+                opcionesHTML += '</div>';
+            } else if (pregunta.tipo === 'verdadero_falso') {
+                const toBoolLabel = (value) => {
+                    if (value === true || value === 'true' || value === 1 || value === '1') return 'Verdadero';
+                    if (value === false || value === 'false' || value === 0 || value === '0') return 'Falso';
+                    return '<em>Sin respuesta</em>';
+                };
+                const estudiante = pregunta.respuestaEstudiante;
+                const correcto = pregunta.respuestaCorrecta !== undefined ? pregunta.respuestaCorrecta : pregunta.respuestaCorrectaIdx;
+                opcionesHTML = '<div style="display: grid; gap: 0.75rem;">';
+                opcionesHTML += '<div style="background: #f8fafc; border: 2px solid #e2e8f0; padding: 0.75rem; border-radius: 6px;"><strong>Tu respuesta:</strong> ' + toBoolLabel(estudiante) + '</div>';
+                opcionesHTML += '<div style="background: #d1fae5; border: 2px solid #10b981; padding: 0.75rem; border-radius: 6px;"><strong>Correcto:</strong> ' + toBoolLabel(correcto) + '</div>';
+                opcionesHTML += '</div>';
             } else {
+                const estudianteTexto = formatAnswer(pregunta.respuestaEstudiante);
+                const correctaTexto = formatAnswer(pregunta.respuestaCorrecta);
                 opcionesHTML = '<div style="display: grid; gap: 0.5rem;">' +
                     '<div style="background: #fee2e2; border: 2px solid #ef4444; padding: 0.75rem; border-radius: 6px;">' +
-                        '<strong>Tu respuesta:</strong> ' + (pregunta.respuestaEstudiante || 'Sin respuesta') +
+                        '<strong>Tu respuesta:</strong> ' + estudianteTexto +
                     '</div>' +
-                    '<div style="background: #d1fae5; border: 2px solid #10b981; padding: 0.75rem; border-radius: 6px;">' +
-                        '<strong>Respuesta correcta:</strong> ' + (pregunta.respuestaCorrecta || 'Sin respuesta correcta') +
+                    '<div style="background: #d1e5; border: 2px solid #10b981; padding: 0.75rem; border-radius: 6px;">' +
+                        '<strong>Respuesta correcta:</strong> ' + correctaTexto +
                     '</div>' +
                 '</div>';
             }
@@ -1714,7 +1973,7 @@ async function verRespuestasCuestionario(cuestionarioId, tipo) {
                 <div class="modal-body">
                     <div style="background: linear-gradient(135deg, #667eea, #764ba2); color: white; padding: 1rem; border-radius: 8px; margin-bottom: 1rem; text-align: center;">
                         <h3 style="margin: 0;">Calificación: ${calificacionRecalculada}%</h3>
-                        <p style="margin: 0.5rem 0 0 0; opacity: 0.9;">${correctasCount} de ${preguntasRecalculadas.length} respuestas correctas</p>
+                        <p style="margin: 0.5rem 0 0 0; opacity: 0.9;">${correctasCount} de ${totalAutoGradable} respuestas correctas (auto-evaluables)</p>
                     </div>
                     <div class="respuestas-container">
                         ${preguntasHTML}
@@ -3224,6 +3483,9 @@ function toggleActividadCompleted(actividadId) {
 
     updateActividadesStats();
     renderActividades();
+    
+    // Actualizar dashboard
+    updateDashboard();
 }
 
 // =================== EVALUACIONES ===================
@@ -3709,6 +3971,9 @@ function toggleClaseCompletedFromViewer(id) {
 
     // Recargar la lista de clases para actualizar el estado
     window.loadClases();
+
+    // Actualizar dashboard
+    updateDashboard();
 
     // Mostrar feedback
     showToast(newCompleted ? '¡Clase completada!' : 'Marcada como en progreso', 'success');
@@ -6222,6 +6487,11 @@ async function submitCuestionario(cuestionarioId) {
     }
     const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
     try {
+        if (!currentUser || !currentUser.email) {
+            alert('No estás autenticado. Por favor inicia sesión e intenta nuevamente.');
+            return;
+        }
+
         await addDoc(collection(db, 'respuestasCuestionarios'), {
             cuestionarioId,
             estudianteId: currentUser.email,
@@ -6233,7 +6503,7 @@ async function submitCuestionario(cuestionarioId) {
         loadCuestionarios(); // Recargar para actualizar estado
     } catch (error) {
         console.error('Error submitting cuestionario:', error);
-        alert('Error al enviar las respuestas');
+        alert('Error al enviar las respuestas. ' + (error && error.message ? error.message : 'Intenta de nuevo.'));
     }
 }
 
@@ -8628,7 +8898,21 @@ function openImageModal(imageUrl, title) {
                 } else {
                     // Ya tiene respuestas - verificar pagos para reintento
                     console.log('🔄 Reintento detectado - verificando pagos');
-                    const userData = userDoc.docs[0].data();
+                    // Obtener documento de usuario directamente (clave por email)
+                    let userData = {};
+                    try {
+                        const userRef = doc(db, 'users', currentUser.email);
+                        const userSnap = await getDoc(userRef);
+                        if (userSnap && userSnap.exists()) {
+                            userData = userSnap.data();
+                        } else {
+                            console.warn('Usuario no encontrado en colección users:', currentUser.email);
+                            userData = {};
+                        }
+                    } catch (userErr) {
+                        console.error('Error obteniendo documento de usuario:', userErr);
+                        userData = {};
+                    }
                     const estadoPagos = userData.estadoPagos || 'pagos_al_dia';
 
                     if (estadoPagos === 'pagos_pendientes') {

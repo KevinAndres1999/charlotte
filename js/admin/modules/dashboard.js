@@ -8,6 +8,20 @@
 const db = window.db;
 const { collection, getDocs, query, where } = window;
 
+function esEstudiante(user) {
+    if (!user) return false;
+    const role = (user.role || user.rol || '').toString().toLowerCase();
+    const status = (user.status || '').toString().toLowerCase();
+
+    if (role === 'admin' || role === 'system' || role === 'superadmin') return false;
+    if (status === 'admin') return false;
+
+    return ['student', 'estudiante', 'user'].includes(role) ||
+        ['cursando', 'active', 'activo', 'approved', 'aprobado'].includes(status);
+}
+
+window.esEstudiante = esEstudiante;
+
 // Variables del módulo
 let statsCache = null;
 let statsCacheTime = 0;
@@ -57,20 +71,25 @@ async function loadDashboardStats(forceReload = false) {
             getDocs(collection(db, 'entregas')),
             getDocs(collection(db, 'respuestas')),
             getDocs(collection(db, 'respuestasEvaluaciones')),
-            getDocs(query(collection(db, 'users'), where('role', '==', 'student'))),
+            getDocs(collection(db, 'users')),
             getDocs(collection(db, 'cuestionarios')),
             getDocs(collection(db, 'evaluaciones'))
         ]);
         
         console.log('All stats loaded in parallel');
         
-        // Procesar usuarios
-        let activeUsers = usuariosSnapshot.docs
+        // Procesar usuarios como estudiantes
+        const studentUsers = usuariosSnapshot.docs
             .map(doc => ({ id: doc.id, ...doc.data() }))
-            .filter(user => user.status === 'active');
+            .filter(esEstudiante);
+
+        const activeStudentUsers = studentUsers.filter(user => {
+            const status = (user.status || '').toString().toLowerCase();
+            return ['active', 'cursando', 'activo', 'approved', 'aprobado'].includes(status);
+        });
 
         const uniqueUsers = {};
-        activeUsers.forEach(user => {
+        activeStudentUsers.forEach(user => {
             const email = user.email;
             if (!uniqueUsers[email] || new Date(user.approvedAt || 0) > new Date(uniqueUsers[email].approvedAt || 0)) {
                 uniqueUsers[email] = user;
@@ -81,7 +100,7 @@ async function loadDashboardStats(forceReload = false) {
         const totalUsers = Object.keys(uniqueUsers).length;
         const usersByProgram = {};
         const usersBySede = {};
-        const recentUsers = activeUsers.filter(user =>
+        const recentUsers = activeStudentUsers.filter(user =>
             user.approvedAt && (Date.now() - new Date(user.approvedAt).getTime()) < (30 * 24 * 60 * 60 * 1000)
         );
 

@@ -9526,6 +9526,10 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                     <label>Puntos por cuestionario completado</label>
                     <input type="number" id="puntosCuestionario" value="25" min="0">
                 </div>
+                <div class="form-group">
+                    <label>Puntos por evaluación completada</label>
+                    <input type="number" id="puntosEvaluacion" value="50" min="0">
+                </div>
                 <button class="btn btn-primary" onclick="guardarConfiguracionPuntos()">
                     <i class="fas fa-save"></i> Guardar Configuración
                 </button>
@@ -10817,20 +10821,33 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
 
                         // === BLOQUE 3: CREAR NOTIFICACIONES A ESTUDIANTES ===
                         if (estado === 'publicada' && visible) {
-                            // Obtener todos los estudiantes del programa
+                            // Obtener todos los usuarios y filtrar estudiantes del programa
                             try {
-                                const estudiantesSnap = await getDocs(query(
-                                    collection(db, 'users'),
-                                    where('rol', '==', 'estudiante'),
-                                    where('programa', '==', programa)
-                                ));
-                                
+                                const usersSnapshot = await getDocs(collection(db, 'users'));
+                                const estudiantes = [];
+
+                                usersSnapshot.forEach((userDoc) => {
+                                    const user = userDoc.data();
+                                    const role = (user.role || user.rol || '').toString().toLowerCase();
+                                    const status = (user.status || '').toString().toLowerCase();
+                                    const esEstudiante = (
+                                        ['student', 'estudiante', 'user'].includes(role) ||
+                                        ['cursando', 'active', 'activo', 'approved', 'aprobado'].includes(status)
+                                    ) && !['admin', 'system', 'superadmin'].includes(role);
+
+                                    if (esEstudiante && user.programa === programa) {
+                                        estudiantes.push({ id: userDoc.id, ...user });
+                                    }
+                                });
+
                                 // Crear notificación para cada estudiante
-                                estudiantesSnap.forEach(async (estudianteDoc) => {
-                                    const estudiante = estudianteDoc.data();
+                                estudiantes.forEach(async (estudiante) => {
+                                    const estudianteEmail = estudiante.email;
+                                    const estudianteId = estudiante.id;
+                                    const estudianteNombre = estudiante.name || estudiante.email || 'estudiante';
                                     const notificacion = {
-                                        usuarioID: estudianteDoc.id,
-                                        usuarioEmail: estudiante.email,
+                                        usuarioID: estudianteId,
+                                        usuarioEmail: estudianteEmail,
                                         programa: programa,
                                         tipo: 'clase_nueva',
                                         titulo: `Nueva clase: ${title}`,
@@ -10842,12 +10859,12 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                                         fechaCreacion: new Date().toISOString(),
                                         timestamp: Date.now()
                                     };
-                                    
+
                                     try {
-                                        const notifRef = collection(db, 'notificaciones', estudianteDoc.id, 'items');
+                                        const notifRef = collection(db, 'notificaciones', estudianteId, 'items');
                                         await addDoc(notifRef, notificacion);
                                     } catch(e) {
-                                        console.warn(`No se pudo crear notificación para ${estudiante.email}`);
+                                        console.warn(`No se pudo crear notificación para ${estudianteEmail}`);
                                     }
                                 });
                                 
@@ -11207,8 +11224,14 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                 console.log('respuestasEvaluaciones cargado:', respuestasEvaluacionesSnapshot.size);
                 
                 console.log('Cargando users...');
-                const usuariosSnapshot = await getDocs(query(collection(db, 'users'), where('role', '==', 'student')));
+                const usuariosSnapshot = await getDocs(collection(db, 'users'));
                 console.log('users cargado:', usuariosSnapshot.size);
+                
+                const usuariosFiltrados = usuariosSnapshot.docs
+                    .map(doc => ({ id: doc.id, ...doc.data() }))
+                    .filter(esEstudiante);
+
+                console.log('users filtrados como estudiantes:', usuariosFiltrados.length);
                 
                 console.log('Cargando cuestionarios...');
                 const cuestionariosSnapshot = await getDocs(collection(db, 'cuestionarios'));
@@ -11527,53 +11550,8 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
         }
 
         // Usuarios aprobados
-        // Función loadUsuariosAprobados ahora viene del módulo usuarios.js
-        /* COMENTADO - USAR FUNCIÓN DEL MÓDULO usuarios.js
-        async function loadUsuariosAprobados() {
-            try {
-                console.log('🔄 Iniciando carga de usuarios aprobados...');
-
-                const snapshot = await db.collection('users').where('role', '==', 'student').get();
-                console.log('✅ Snapshot de users obtenido:', snapshot);
-                console.log('📊 Tamaño del snapshot:', snapshot.size);
-
-                let users = snapshot.docs.map(doc => {
-                    console.log('👤 Usuario encontrado:', doc.id, doc.data());
-                    return { id: doc.id, ...doc.data() };
-                });
-
-                console.log('📋 Usuarios crudos:', users.length);
-
-                // Filtrar duplicados basados en email, manteniendo el más reciente
-                const uniqueUsers = {};
-                users.forEach(user => {
-                    const email = user.email;
-                    if (!uniqueUsers[email] || new Date(user.approvedAt || 0) > new Date(uniqueUsers[email].approvedAt || 0)) {
-                        uniqueUsers[email] = user;
-                    }
-                });
-
-                allApprovedUsers = Object.values(uniqueUsers);
-                window.allApprovedUsers = allApprovedUsers; // Exponer globalmente
-                console.log('📋 Usuarios únicos procesados:', allApprovedUsers.length);
-                console.log('📋 Lista de usuarios aprobados:', allApprovedUsers);
-                console.log('🌐 window.allApprovedUsers asignado:', window.allApprovedUsers.length);
-
-                document.getElementById('total-aprobados').textContent = allApprovedUsers.length;
-                console.log('✏️ Actualizado contador de aprobados:', allApprovedUsers.length);
-
-                // Actualizar dashboard de estadísticas detalladas
-                actualizarDashboardUsuarios();
-
-                renderApprovedUsers();
-                console.log('🎨 Renderizado de usuarios aprobados completado');
-            } catch (error) {
-                console.error('❌ Error loading approved users:', error);
-                console.error('❌ Detalles del error:', error.message);
-                console.error('❌ Stack trace:', error.stack);
-            }
-        }
-        FIN COMENTARIO DE FUNCIÓN DUPLICADA */
+        // La función loadUsuariosAprobados se carga desde el módulo js/admin/modules/usuarios.js.
+        // La lógica de consulta ya no utiliza role == 'student' para detectar estudiantes.
 
         // Variable para modo de selección masiva
         let modoSeleccionMasiva = false;
@@ -21204,18 +21182,60 @@ REGLAS ESTRICTAS:
                     <strong>Programa:</strong> ${respuesta.cuestionarioInfo?.programa || 'Sin programa'}
                 `;
                 
+                const normalizeAnswerValue = (value) => {
+                    if (Array.isArray(value)) {
+                        return value
+                            .map(v => (v === undefined || v === null) ? '' : String(v).trim())
+                            .filter(Boolean)
+                            .join(', ');
+                    }
+                    if (value === undefined || value === null) return '';
+                    if (typeof value === 'object') return JSON.stringify(value);
+                    return String(value).trim();
+                };
+
+                const getOptionText = (opciones, valor, fallback) => {
+                    if (!Array.isArray(opciones) || opciones.length === 0) return fallback;
+                    if (valor === undefined || valor === null || valor === '') return fallback;
+                    if (typeof valor === 'number' && opciones[valor] !== undefined) return opciones[valor];
+                    if (typeof valor === 'string') {
+                        const trimmed = valor.trim();
+                        const normalized = trimmed.toLowerCase();
+                        const matchIndex = opciones.findIndex(op => typeof op === 'string' && op.trim().toLowerCase() === normalized);
+                        if (matchIndex !== -1) return opciones[matchIndex];
+                        const numeric = Number(trimmed);
+                        if (!Number.isNaN(numeric) && opciones[numeric] !== undefined) return opciones[numeric];
+                        return trimmed;
+                    }
+                    return normalizeAnswerValue(valor) || fallback;
+                };
+
+                const getRespuestaCorrectaTexto = (pregunta) => {
+                    const opciones = pregunta.opciones && Array.isArray(pregunta.opciones) ? pregunta.opciones : null;
+                    if (opciones && opciones.length > 0) {
+                        return getOptionText(opciones, pregunta.respuestaCorrecta ?? pregunta.respuesta ?? pregunta.correcta, 'Sin respuesta correcta');
+                    }
+                    const candidate = pregunta.respuestaCorrecta ?? pregunta.respuestasCorrectas ?? pregunta.respuestas ?? pregunta.itemsCorrectos ?? pregunta.pares ?? pregunta.elementos ?? pregunta.rubrica ?? pregunta.respuesta ?? pregunta.correcta;
+                    const text = normalizeAnswerValue(candidate);
+                    return text || (pregunta.rubrica ? pregunta.rubrica : 'Sin respuesta correcta');
+                };
+
+                const getRespuestaEstudianteTexto = (pregunta) => {
+                    const opciones = pregunta.opciones && Array.isArray(pregunta.opciones) ? pregunta.opciones : null;
+                    if (opciones && opciones.length > 0) {
+                        return getOptionText(opciones, pregunta.respuestaEstudiante ?? pregunta.respuesta ?? pregunta.estudianteRespuesta, 'Sin respuesta');
+                    }
+                    const candidate = pregunta.respuestaEstudiante ?? pregunta.respuesta ?? pregunta.estudianteRespuesta;
+                    const text = normalizeAnswerValue(candidate);
+                    return text || 'Sin respuesta';
+                };
+
                 // Mostrar respuestas del estudiante
                 let respuestasHTML = '<div style="display: flex; flex-direction: column; gap: 1.5rem;">';
                 if (respuesta.preguntasDetalladas && Array.isArray(respuesta.preguntasDetalladas)) {
                     respuesta.preguntasDetalladas.forEach((pregunta, index) => {
-                        const respuestaTexto = pregunta.tipo === 'multiple' && pregunta.opciones && pregunta.opciones.length > 0 ?
-                            (pregunta.opciones[pregunta.respuestaEstudiante] || 'Sin respuesta') :
-                            (pregunta.respuestaEstudiante || 'Sin respuesta');
-                        
-                        const respuestaCorrectaTexto = pregunta.tipo === 'multiple' && pregunta.opciones && pregunta.opciones.length > 0 ?
-                            (pregunta.opciones[pregunta.respuestaCorrecta] || 'Sin respuesta correcta') :
-                            (pregunta.respuestaCorrecta || 'Sin respuesta correcta');
-                            
+                        const respuestaTexto = getRespuestaEstudianteTexto(pregunta);
+                        const respuestaCorrectaTexto = getRespuestaCorrectaTexto(pregunta);
                         const esCorrecta = pregunta.correcta;
                         const statusClass = esCorrecta === true ? 'correct' : esCorrecta === false ? 'incorrect' : 'pending';
                         const statusIcon = esCorrecta === true ? '✅' : esCorrecta === false ? '❌' : '⏳';
@@ -21231,7 +21251,7 @@ REGLAS ESTRICTAS:
                                     ${pregunta.pregunta || 'Sin pregunta'}
                                 </div>
                                 
-                                ${pregunta.tipo === 'multiple' ? `
+                                ${pregunta.opciones && pregunta.opciones.length > 0 ? `
                                     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 1rem;">
                                         <div style="padding: 1rem; background: ${esCorrecta === false ? '#fee2e2' : '#f3f4f6'}; border: 1px solid ${esCorrecta === false ? '#fca5a5' : '#d1d5db'}; border-radius: 8px;">
                                             <strong style="color: #374151;">Respuesta del estudiante:</strong><br>
@@ -21722,10 +21742,22 @@ REGLAS ESTRICTAS:
                 const snapshot = await getDocs(query(collection(db, 'respuestasCuestionarios'), where('cuestionarioId', '==', cuestionario.id)));
                 const respuestas = snapshot.docs.map(doc => doc.data());
 
+                // Construir set de emails aprobados para excluir estudiantes no vigentes
+                const approvedEmailsSet = new Set();
+                if (Array.isArray(window.allApprovedUsers) && window.allApprovedUsers.length > 0) {
+                    window.allApprovedUsers.forEach(user => {
+                        const emailKey = (user.email || '').toString().toLowerCase();
+                        if (emailKey) approvedEmailsSet.add(emailKey);
+                    });
+                }
+
                 // Agrupar respuestas por estudiante y quedarse solo con la última
                 const respuestasPorEstudiante = {};
                 respuestas.forEach(respuesta => {
-                    const estudianteKey = respuesta.estudianteId || respuesta.email || respuesta.nombre || 'desconocido';
+                    const estudianteKey = (respuesta.estudianteId || respuesta.email || respuesta.nombre || '').toString().toLowerCase();
+                    if (!estudianteKey) return;
+                    if (approvedEmailsSet.size > 0 && !approvedEmailsSet.has(estudianteKey)) return;
+
                     const fechaRespuesta = respuesta.fechaRespuesta ? new Date(respuesta.fechaRespuesta) : new Date(0);
                     
                     // Si no existe o la nueva es más reciente, reemplazar
@@ -21738,7 +21770,7 @@ REGLAS ESTRICTAS:
                 // Obtener solo las últimas respuestas (una por estudiante)
                 const ultimasRespuestas = Object.values(respuestasPorEstudiante);
                 const totalRespuestas = ultimasRespuestas.length;
-                const calificaciones = ultimasRespuestas.filter(r => r.calificacion).map(r => r.calificacion);
+                const calificaciones = ultimasRespuestas.filter(r => r.calificacion || r.calificacion === 0).map(r => r.calificacion);
                 const promedioCalificaciones = calificaciones.length > 0 ?
                     Math.round((calificaciones.reduce((a, b) => a + b, 0) / calificaciones.length) * 10) / 10 : 0;
 
@@ -21759,10 +21791,22 @@ REGLAS ESTRICTAS:
                 const snapshot = await getDocs(query(collection(db, 'respuestasEvaluaciones'), where('evaluacionId', '==', evaluacion.id)));
                 const respuestas = snapshot.docs.map(doc => doc.data());
 
+                // Construir set de emails aprobados para excluir estudiantes no vigentes
+                const approvedEmailsSet = new Set();
+                if (Array.isArray(window.allApprovedUsers) && window.allApprovedUsers.length > 0) {
+                    window.allApprovedUsers.forEach(user => {
+                        const emailKey = (user.email || '').toString().toLowerCase();
+                        if (emailKey) approvedEmailsSet.add(emailKey);
+                    });
+                }
+
                 // Agrupar respuestas por estudiante y quedarse solo con la última
                 const respuestasPorEstudiante = {};
                 respuestas.forEach(respuesta => {
-                    const estudianteKey = respuesta.estudianteId || respuesta.email || respuesta.nombre || 'desconocido';
+                    const estudianteKey = (respuesta.estudianteId || respuesta.email || respuesta.nombre || '').toString().toLowerCase();
+                    if (!estudianteKey) return;
+                    if (approvedEmailsSet.size > 0 && !approvedEmailsSet.has(estudianteKey)) return;
+
                     const fechaRespuesta = respuesta.fechaRespuesta ? new Date(respuesta.fechaRespuesta) : new Date(0);
                     
                     // Si no existe o la nueva es más reciente, reemplazar
@@ -21775,7 +21819,7 @@ REGLAS ESTRICTAS:
                 // Obtener solo las últimas respuestas (una por estudiante)
                 const ultimasRespuestas = Object.values(respuestasPorEstudiante);
                 const totalRespuestas = ultimasRespuestas.length;
-                const calificaciones = ultimasRespuestas.filter(r => r.calificacion).map(r => r.calificacion);
+                const calificaciones = ultimasRespuestas.filter(r => r.calificacion || r.calificacion === 0).map(r => r.calificacion);
                 const promedioCalificaciones = calificaciones.length > 0 ?
                     Math.round((calificaciones.reduce((a, b) => a + b, 0) / calificaciones.length) * 10) / 10 : 0;
 
@@ -22285,10 +22329,21 @@ REGLAS ESTRICTAS:
                 const respuestasSnapshot = await getDocs(query(collection(db, respuestasCollection), where(idField, '==', cuestionarioId)));
                 const respuestas = respuestasSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
                 
+                const approvedEmailsSet = new Set();
+                if (Array.isArray(window.allApprovedUsers) && window.allApprovedUsers.length > 0) {
+                    window.allApprovedUsers.forEach(user => {
+                        const emailKey = (user.email || '').toString().toLowerCase();
+                        if (emailKey) approvedEmailsSet.add(emailKey);
+                    });
+                }
+
                 // Agrupar por estudiante (solo último intento)
                 const respuestasPorEstudiante = {};
                 respuestas.forEach(respuesta => {
-                    const estudianteKey = respuesta.estudianteId || respuesta.email || respuesta.nombre || 'desconocido';
+                    const estudianteKey = (respuesta.estudianteId || respuesta.email || respuesta.nombre || '').toString().toLowerCase();
+                    if (!estudianteKey) return;
+                    if (approvedEmailsSet.size > 0 && !approvedEmailsSet.has(estudianteKey)) return;
+
                     const fechaRespuesta = respuesta.fechaRespuesta ? new Date(respuesta.fechaRespuesta) : new Date(0);
                     
                     if (!respuestasPorEstudiante[estudianteKey] || 
@@ -22340,12 +22395,25 @@ REGLAS ESTRICTAS:
 
         // Función para eliminar cuestionario
         async function eliminarCuestionario(cuestionarioId, tipo = 'cuestionario') {
-            if (!confirm('¿Estás seguro de que quieres eliminar este cuestionario? Esta acción no se puede deshacer.')) return;
+            const mensajeConfirmacion = tipo === 'evaluacion'
+                ? '¿Estás seguro de que quieres eliminar esta evaluación? Esta acción no se puede deshacer.'
+                : '¿Estás seguro de que quieres eliminar este cuestionario? Esta acción no se puede deshacer.';
+            if (!confirm(mensajeConfirmacion)) return;
 
             try {
-                await deleteDoc(doc(db, 'cuestionarios', cuestionarioId));
+                if (tipo === 'evaluacion') {
+                    await deleteDoc(doc(db, 'evaluaciones', cuestionarioId));
+                    const respuestasSnapshot = await getDocs(query(collection(db, 'respuestasEvaluaciones'), where('evaluacionId', '==', cuestionarioId)));
+                    const deletePromises = respuestasSnapshot.docs.map(respDoc => deleteDoc(doc(db, 'respuestasEvaluaciones', respDoc.id)));
+                    await Promise.all(deletePromises);
+                } else {
+                    await deleteDoc(doc(db, 'cuestionarios', cuestionarioId));
+                    const respuestasSnapshot = await getDocs(query(collection(db, 'respuestasCuestionarios'), where('cuestionarioId', '==', cuestionarioId)));
+                    const deletePromises = respuestasSnapshot.docs.map(respDoc => deleteDoc(doc(db, 'respuestasCuestionarios', respDoc.id)));
+                    await Promise.all(deletePromises);
+                }
 
-                alert('Cuestionario eliminado exitosamente');
+                alert(`${tipo === 'evaluacion' ? 'Evaluación' : 'Cuestionario'} eliminado exitosamente`);
                 closeCuestionarioModal();
                 loadCuestionariosManager(); // Recargar la lista
 
@@ -24830,6 +24898,7 @@ REGLAS ESTRICTAS:
                     document.getElementById('puntosClase').value = config.puntosClase || 10;
                     document.getElementById('puntosActividad').value = config.puntosActividad || 20;
                     document.getElementById('puntosCuestionario').value = config.puntosCuestionario || 25;
+                    document.getElementById('puntosEvaluacion').value = config.puntosEvaluacion || 50;
                 }
                 
                 // Calcular estadísticas
@@ -24860,7 +24929,8 @@ REGLAS ESTRICTAS:
             const config = {
                 puntosClase: parseInt(document.getElementById('puntosClase').value) || 10,
                 puntosActividad: parseInt(document.getElementById('puntosActividad').value) || 20,
-                puntosCuestionario: parseInt(document.getElementById('puntosCuestionario').value) || 25
+                puntosCuestionario: parseInt(document.getElementById('puntosCuestionario').value) || 25,
+                puntosEvaluacion: parseInt(document.getElementById('puntosEvaluacion').value) || 50
             };
             
             try {
@@ -24972,21 +25042,61 @@ REGLAS ESTRICTAS:
                     cuestionariosMap[docSnap.id] = docSnap.data();
                 });
 
-                // Cargar usuarios para obtener nombres
+                // Cargar usuarios para obtener nombres y filtrar solo estudiantes aprobados
                 const usersSnapshot = await getDocs(collection(db, 'users'));
                 const usersMap = {};
+                const approvedUsersMap = {};
+                const approvedEmailsSet = new Set();
+
                 usersSnapshot.forEach(docSnap => {
                     const u = docSnap.data();
-                    usersMap[u.email] = u;
+                    const emailKey = (u.email || '').toString().toLowerCase();
+                    if (emailKey) {
+                        usersMap[emailKey] = u;
+                        if (window.allApprovedUsers && Array.isArray(window.allApprovedUsers)) {
+                            // Construir el conjunto solo con los usuarios aprobados expuestos globalmente
+                            const approvedUser = window.allApprovedUsers.find(au => (au.email || '').toString().toLowerCase() === emailKey);
+                            if (approvedUser) {
+                                approvedUsersMap[emailKey] = approvedUser;
+                                approvedEmailsSet.add(emailKey);
+                            }
+                        }
+                    }
                 });
+
+                if (approvedEmailsSet.size === 0 && Array.isArray(window.allApprovedUsers)) {
+                    window.allApprovedUsers.forEach(au => {
+                        const emailKey = (au.email || '').toString().toLowerCase();
+                        if (emailKey) {
+                            approvedUsersMap[emailKey] = au;
+                            approvedEmailsSet.add(emailKey);
+                        }
+                    });
+                }
+
+                if (approvedEmailsSet.size === 0) {
+                    // Fallback: usar todos los usuarios en caso de que no se hayan expuesto aún los aprobados
+                    Object.keys(usersMap).forEach(emailKey => approvedEmailsSet.add(emailKey));
+                }
 
                 // Procesar respuestas y quedarse solo con la más reciente por estudiante+cuestionario
                 const respuestasMap = new Map(); // Clave: estudianteId_cuestionarioId -> respuesta más reciente
+                const respuestasCuestionariosOrphanas = [];
                 
                 respuestasSnapshot.forEach(docSnap => {
                     const r = docSnap.data();
-                    const cuestionario = cuestionariosMap[r.cuestionarioId] || {};
-                    const usuario = usersMap[r.estudianteId] || {};
+                    const estudianteIdKey = (r.estudianteId || r.email || '').toString().toLowerCase();
+                    if (!estudianteIdKey || !approvedEmailsSet.has(estudianteIdKey)) {
+                        return;
+                    }
+
+                    const cuestionario = cuestionariosMap[r.cuestionarioId];
+                    if (!cuestionario) {
+                        respuestasCuestionariosOrphanas.push(docSnap);
+                        return;
+                    }
+
+                    const usuario = approvedUsersMap[estudianteIdKey] || usersMap[estudianteIdKey] || {};
                     
                     const respuesta = {
                         id: docSnap.id,
@@ -25015,6 +25125,13 @@ REGLAS ESTRICTAS:
                     }
                 });
                 
+                // Eliminar respuestas huérfanas de cuestionarios si existen
+                if (respuestasCuestionariosOrphanas.length > 0) {
+                    const orphanDeletes = respuestasCuestionariosOrphanas.map(doc => deleteDoc(doc.ref));
+                    await Promise.all(orphanDeletes);
+                    console.log(`Eliminadas ${respuestasCuestionariosOrphanas.length} respuestas huérfanas de cuestionarios`);
+                }
+
                 // Convertir Map a array
                 let respuestas = Array.from(respuestasMap.values());
 
@@ -25182,6 +25299,158 @@ REGLAS ESTRICTAS:
                     estudianteInfo = usersSnapshot.docs[0].data();
                 }
 
+                // Recalcular las respuestas usando la lógica del cuestionario
+                let preguntasRecalculadas = [];
+                let correctasRecalculadas = 0;
+                let totalPreguntas = 0;
+
+                if (respuesta.preguntasDetalladas && Array.isArray(respuesta.preguntasDetalladas) && respuesta.preguntasDetalladas.length > 0) {
+                    const normalizeAnswerValue = (value) => {
+                        if (Array.isArray(value)) {
+                            return value
+                                .map(v => (v === undefined || v === null) ? '' : String(v).trim())
+                                .filter(Boolean)
+                                .join(', ');
+                        }
+                        if (value === undefined || value === null) return '';
+                        if (typeof value === 'object') return JSON.stringify(value);
+                        return String(value).trim();
+                    };
+
+                    const getOptionText = (opciones, valor, fallback) => {
+                        if (!Array.isArray(opciones) || opciones.length === 0) return fallback;
+                        if (valor === undefined || valor === null || valor === '') return fallback;
+                        if (typeof valor === 'number' && opciones[valor] !== undefined) return opciones[valor];
+                        if (typeof valor === 'string') {
+                            const trimmed = valor.trim();
+                            const normalized = trimmed.toLowerCase();
+                            const matchIndex = opciones.findIndex(op => typeof op === 'string' && op.trim().toLowerCase() === normalized);
+                            if (matchIndex !== -1) return opciones[matchIndex];
+                            const numeric = Number(trimmed);
+                            if (!Number.isNaN(numeric) && opciones[numeric] !== undefined) return opciones[numeric];
+                            return trimmed;
+                        }
+                        return normalizeAnswerValue(valor) || fallback;
+                    };
+
+                    const normalizeOptionIndex = (opciones, valor) => {
+                        if (!Array.isArray(opciones) || opciones.length === 0) return null;
+                        if (valor === undefined || valor === null || valor === '') return null;
+                        if (typeof valor === 'number' && Number.isInteger(valor) && opciones[valor] !== undefined) return valor;
+                        if (typeof valor === 'string') {
+                            const trimmed = valor.trim();
+                            const numeric = Number(trimmed);
+                            if (!Number.isNaN(numeric) && Number.isInteger(numeric) && opciones[numeric] !== undefined) return numeric;
+                            const normalized = trimmed.toLowerCase();
+                            const matchIndex = opciones.findIndex(op => typeof op === 'string' && op.trim().toLowerCase() === normalized);
+                            if (matchIndex !== -1) return matchIndex;
+                        }
+                        return null;
+                    };
+
+                    preguntasRecalculadas = respuesta.preguntasDetalladas.map((pregunta) => {
+                        const esCorrecta = pregunta.correcta === true;
+                        if (esCorrecta) correctasRecalculadas++;
+                        totalPreguntas++;
+
+                        const opciones = pregunta.opciones && Array.isArray(pregunta.opciones) ? pregunta.opciones : null;
+                        let textoRespuestaEstudiante = '';
+                        let textoRespuestaCorrecta = '';
+                        let respuestaEstudianteIdx = null;
+                        let respuestaCorrectaIdx = null;
+                        const estudianteValue = pregunta.respuestaEstudiante ?? pregunta.respuesta ?? pregunta.estudianteRespuesta;
+                        const correctValue = pregunta.respuestaCorrecta ?? pregunta.respuesta ?? pregunta.correcta;
+
+                        if (opciones && opciones.length > 0) {
+                            respuestaEstudianteIdx = normalizeOptionIndex(opciones, estudianteValue);
+                            respuestaCorrectaIdx = normalizeOptionIndex(opciones, correctValue);
+                            textoRespuestaEstudiante = respuestaEstudianteIdx !== null ? opciones[respuestaEstudianteIdx] : getOptionText(opciones, estudianteValue, 'Sin respuesta');
+                            textoRespuestaCorrecta = respuestaCorrectaIdx !== null ? opciones[respuestaCorrectaIdx] : getOptionText(opciones, correctValue, 'No disponible');
+                        } else {
+                            textoRespuestaEstudiante = normalizeAnswerValue(estudianteValue);
+                            const candidate = pregunta.respuestaCorrecta ?? pregunta.respuestas ?? pregunta.respuesta ?? pregunta.correcta ?? pregunta.rubrica;
+                            textoRespuestaCorrecta = normalizeAnswerValue(candidate);
+                        }
+
+                        if (!textoRespuestaEstudiante) textoRespuestaEstudiante = 'Sin respuesta';
+                        if (!textoRespuestaCorrecta) textoRespuestaCorrecta = 'No disponible';
+
+                        return {
+                            pregunta: pregunta.texto || pregunta.pregunta || 'Pregunta sin texto',
+                            respuestaEstudiante: textoRespuestaEstudiante,
+                            respuestaCorrecta: textoRespuestaCorrecta,
+                            correcta: esCorrecta,
+                            opciones: pregunta.opciones || [],
+                            respuestaEstudianteIdx: respuestaEstudianteIdx ?? pregunta.respuestaEstudiante,
+                            respuestaCorrectaIdx: respuestaCorrectaIdx ?? pregunta.respuestaCorrecta
+                        };
+                    });
+                } else if (cuestionarioInfo.preguntas && Array.isArray(cuestionarioInfo.preguntas) && cuestionarioInfo.preguntas.length > 0 && Array.isArray(respuesta.respuestas)) {
+                    const normalizeText = (value) => typeof value === 'string' ? value.trim().toLowerCase() : value;
+                    const indexFromValue = (opciones, value) => {
+                        if (typeof value === 'number') return value;
+                        if (typeof value === 'string') {
+                            const normalized = value.trim().toLowerCase();
+                            const index = opciones.findIndex(op => typeof op === 'string' && op.trim().toLowerCase() === normalized);
+                            return index !== -1 ? index : null;
+                        }
+                        return null;
+                    };
+
+                    totalPreguntas = cuestionarioInfo.preguntas.length;
+                    cuestionarioInfo.preguntas.forEach((pregunta, index) => {
+                        let respuestaCorrectaIdx = pregunta.respuesta !== undefined ? pregunta.respuesta :
+                                                   (pregunta.correcta !== undefined ? pregunta.correcta : null);
+                        const respuestaEstudianteValor = respuesta.respuestas[index];
+
+                        let respuestaEstudianteIdx = null;
+                        let respuestaCorrectaTexto = 'No disponible';
+                        let textoRespuestaEstudiante = 'Sin respuesta';
+
+                        if (pregunta.opciones && Array.isArray(pregunta.opciones)) {
+                            const opciones = pregunta.opciones;
+                            const correctaIndex = indexFromValue(opciones, respuestaCorrectaIdx);
+                            if (correctaIndex !== null && correctaIndex !== undefined) {
+                                respuestaCorrectaIdx = correctaIndex;
+                                respuestaCorrectaTexto = opciones[correctaIndex] || 'No disponible';
+                            } else if (respuestaCorrectaIdx !== null && respuestaCorrectaIdx !== undefined && typeof respuestaCorrectaIdx === 'number') {
+                                respuestaCorrectaTexto = opciones[respuestaCorrectaIdx] || 'No disponible';
+                            } else if (typeof respuestaCorrectaIdx === 'string') {
+                                respuestaCorrectaTexto = respuestaCorrectaIdx;
+                            }
+
+                            const estudianteIndex = indexFromValue(opciones, respuestaEstudianteValor);
+                            if (estudianteIndex !== null && estudianteIndex !== undefined) {
+                                respuestaEstudianteIdx = estudianteIndex;
+                                textoRespuestaEstudiante = opciones[estudianteIndex] || 'Sin respuesta';
+                            } else if (respuestaEstudianteValor !== undefined && respuestaEstudianteValor !== null) {
+                                textoRespuestaEstudiante = respuestaEstudianteValor.toString();
+                            }
+                        } else {
+                            respuestaEstudianteIdx = respuestaEstudianteValor;
+                            textoRespuestaEstudiante = respuestaEstudianteValor !== undefined && respuestaEstudianteValor !== null ? respuestaEstudianteValor.toString() : 'Sin respuesta';
+                            respuestaCorrectaTexto = respuestaCorrectaIdx !== undefined && respuestaCorrectaIdx !== null ? respuestaCorrectaIdx.toString() : 'No disponible';
+                        }
+
+                        const esCorrecta = respuestaCorrectaIdx !== null && respuestaCorrectaIdx !== undefined && respuestaEstudianteIdx !== null && respuestaEstudianteIdx !== undefined
+                            ? respuestaEstudianteIdx === respuestaCorrectaIdx
+                            : normalizeText(textoRespuestaEstudiante) === normalizeText(respuestaCorrectaTexto);
+                        if (esCorrecta) correctasRecalculadas++;
+
+                        preguntasRecalculadas.push({
+                            pregunta: pregunta.texto || pregunta.pregunta || `Pregunta ${index + 1}`,
+                            respuestaEstudiante: textoRespuestaEstudiante,
+                            respuestaCorrecta: respuestaCorrectaTexto,
+                            correcta: esCorrecta,
+                            opciones: pregunta.opciones || [],
+                            respuestaEstudianteIdx,
+                            respuestaCorrectaIdx
+                        });
+                    });
+                }
+
+                const calificacionRecalculada = totalPreguntas > 0 ? Math.round((correctasRecalculadas / totalPreguntas) * 100) : 0;
+
                 // Crear modal con detalle
                 const modalHtml = `
                     <div id="modalDetalleRespuesta" style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); z-index: 9999; display: flex; align-items: center; justify-content: center; padding: 1rem;">
@@ -25199,45 +25468,55 @@ REGLAS ESTRICTAS:
                                 </div>
                                 <div style="display: flex; gap: 1.5rem; margin-top: 1rem; flex-wrap: wrap;">
                                     <div style="background: rgba(255,255,255,0.2); padding: 0.5rem 1rem; border-radius: 8px;">
-                                        <i class="fas fa-star"></i> Calificación: <strong>${respuesta.calificacion !== undefined ? respuesta.calificacion + '%' : 'Pendiente'}</strong>
+                                        <i class="fas fa-star"></i> Calificación: <strong>${calificacionRecalculada}%</strong>
                                     </div>
                                     <div style="background: rgba(255,255,255,0.2); padding: 0.5rem 1rem; border-radius: 8px;">
-                                        <i class="fas fa-calendar"></i> ${respuesta.fechaRespuesta ? new Date(respuesta.fechaRespuesta).toLocaleDateString('es-ES') : 'Sin fecha'}
+                                        <i class="fas fa-check-circle"></i> ${correctasRecalculadas}/${totalPreguntas} correctas
                                     </div>
                                     <div style="background: rgba(255,255,255,0.2); padding: 0.5rem 1rem; border-radius: 8px;">
-                                        <i class="fas fa-graduation-cap"></i> ${estudianteInfo.programa || 'N/A'}
+                                        <i class="fas fa-calendar"></i> ${(respuesta.fechaRespuesta || respuesta.fechaEnvio) ? new Date(respuesta.fechaRespuesta || respuesta.fechaEnvio).toLocaleDateString('es-ES') : 'Sin fecha'}
                                     </div>
                                 </div>
                             </div>
                             
                             <!-- Body -->
                             <div style="padding: 1.5rem; overflow-y: auto; flex: 1;">
-                                <h4 style="color: #1e3a8a; margin-bottom: 1rem;"><i class="fas fa-list-ol"></i> Respuestas del estudiante</h4>
-                                ${(respuesta.respuestas || []).map((resp, index) => {
-                                    const pregunta = cuestionarioInfo.preguntas?.[index] || {};
-                                    const esCorrecta = resp.correcta;
-                                    return `
-                                        <div style="background: ${esCorrecta ? '#dcfce7' : '#fee2e2'}; border: 1px solid ${esCorrecta ? '#86efac' : '#fca5a5'}; border-radius: 12px; padding: 1rem; margin-bottom: 1rem;">
-                                            <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 0.5rem;">
-                                                <strong style="color: #374151;">Pregunta ${index + 1}: ${pregunta.texto || resp.pregunta || 'Sin texto'}</strong>
-                                                <span style="background: ${esCorrecta ? '#10b981' : '#ef4444'}; color: white; padding: 0.25rem 0.75rem; border-radius: 20px; font-size: 0.8rem;">
-                                                    ${esCorrecta ? '<i class="fas fa-check"></i> Correcta' : '<i class="fas fa-times"></i> Incorrecta'}
-                                                </span>
+                                <h4 style="color: #1e3a8a; margin-bottom: 1rem;"><i class="fas fa-list-ol"></i> Detalle de respuestas</h4>
+                                ${preguntasRecalculadas.length === 0 ? 
+                                    '<div style="text-align: center; padding: 2rem; color: #64748b;"><i class="fas fa-info-circle" style="font-size: 2rem;"></i><p>No hay respuestas disponibles o el cuestionario fue eliminado</p></div>' : 
+                                    preguntasRecalculadas.map((item, index) => {
+                                        const esCorrecta = item.correcta;
+                                        let opcionesHtml = '';
+                                        if (item.opciones && item.opciones.length > 0) {
+                                            opcionesHtml = '<div style="margin-top: 0.75rem;"><div style="font-size: 0.75rem; color: #6b7280; margin-bottom: 0.5rem; font-weight: 600;">OPCIONES:</div>';
+                                            item.opciones.forEach((opcion, opIdx) => {
+                                                const esSeleccionada = opIdx === item.respuestaEstudianteIdx;
+                                                const esLaCorrecta = opIdx === item.respuestaCorrectaIdx;
+                                                opcionesHtml += `<div style="display: flex; justify-content: space-between; align-items: center; padding: 0.4rem 0.75rem; border-radius: 12px; margin-bottom: 0.35rem; background: ${esSeleccionada ? '#eff6ff' : '#f8fafc'}; border: 1px solid ${esLaCorrecta ? '#10b981' : '#d1d5db'};">
+                                                    <span>${opcion}</span>
+                                                    <span style="font-size: 0.8rem; color: ${esLaCorrecta ? '#10b981' : esSeleccionada ? '#2563eb' : '#6b7280'}; font-weight: 600;">
+                                                        ${esLaCorrecta ? 'Correcta' : esSeleccionada ? 'Seleccionada' : ''}
+                                                    </span>
+                                                </div>`;
+                                            });
+                                            opcionesHtml += '</div>';
+                                        }
+                                        return `
+                                            <div style="background: ${esCorrecta ? '#dcfce7' : '#fee2e2'}; border: 1px solid ${esCorrecta ? '#86efac' : '#fca5a5'}; border-radius: 12px; padding: 1rem; margin-bottom: 1rem;">
+                                                <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 0.5rem;">
+                                                    <strong style="color: #374151;">Pregunta ${index + 1}: ${item.pregunta}</strong>
+                                                    <span style="background: ${esCorrecta ? '#10b981' : '#ef4444'}; color: white; padding: 0.25rem 0.75rem; border-radius: 20px; font-size: 0.8rem;">
+                                                        ${esCorrecta ? '<i class="fas fa-check"></i> Correcta' : '<i class="fas fa-times"></i> Incorrecta'}
+                                                    </span>
+                                                </div>
+                                                <div style="margin-top: 0.5rem; padding-left: 1rem; border-left: 3px solid ${esCorrecta ? '#10b981' : '#ef4444'};">
+                                                    <p style="margin: 0; color: #1e3a8a;"><strong>Respuesta del estudiante:</strong> ${item.respuestaEstudiante}</p>
+                                                    <p style="margin: 0.5rem 0 0 0; color: #059669;"><strong>Respuesta correcta:</strong> ${item.respuestaCorrecta}</p>
+                                                    ${opcionesHtml}
+                                                </div>
                                             </div>
-                                            <div style="margin-top: 0.5rem; padding-left: 1rem; border-left: 3px solid ${esCorrecta ? '#10b981' : '#ef4444'};">
-                                                <p style="margin: 0; color: #1e3a8a;"><strong>Respuesta del estudiante:</strong> ${resp.respuesta || 'Sin respuesta'}</p>
-                                                ${!esCorrecta && pregunta.correcta ? `<p style="margin: 0.5rem 0 0 0; color: #059669;"><strong>Respuesta correcta:</strong> ${pregunta.correcta}</p>` : ''}
-                                            </div>
-                                        </div>
-                                    `;
-                                }).join('')}
-                                
-                                ${(!respuesta.respuestas || respuesta.respuestas.length === 0) ? `
-                                    <div style="text-align: center; padding: 2rem; color: #64748b;">
-                                        <i class="fas fa-info-circle" style="font-size: 2rem;"></i>
-                                        <p>No hay respuestas detalladas disponibles</p>
-                                    </div>
-                                ` : ''}
+                                        `;
+                                    }).join('')}
                             </div>
                         </div>
                     </div>
@@ -25300,21 +25579,43 @@ REGLAS ESTRICTAS:
                     }
                 });
 
-                // Cargar usuarios para obtener nombres
+                // Cargar usuarios para obtener nombres y filtrar solo estudiantes aprobados
                 const usersSnapshot = await getDocs(collection(db, 'users'));
                 const usersMap = {};
+                const approvedEmailsSet = new Set();
+
                 usersSnapshot.forEach(docSnap => {
                     const u = docSnap.data();
-                    usersMap[u.email] = u;
+                    const emailKey = (u.email || '').toString().toLowerCase();
+                    if (emailKey) {
+                        usersMap[emailKey] = u;
+                    }
                 });
+
+                if (Array.isArray(window.allApprovedUsers) && window.allApprovedUsers.length > 0) {
+                    window.allApprovedUsers.forEach(user => {
+                        const emailKey = (user.email || '').toString().toLowerCase();
+                        if (emailKey) approvedEmailsSet.add(emailKey);
+                    });
+                }
 
                 // Procesar respuestas y quedarse solo con la más reciente por estudiante+evaluacion
                 const respuestasMap = new Map();
                 
+                const respuestasEvaluacionesOrphanas = [];
                 respuestasSnapshot.forEach(docSnap => {
                     const r = docSnap.data();
-                    const evaluacion = evaluacionesMap[r.evaluacionId] || evaluacionesMap[r.cuestionarioId] || {};
-                    const usuario = usersMap[r.estudianteId] || {};
+                    const estudianteIdKey = (r.estudianteId || r.email || '').toString().toLowerCase();
+                    if (!estudianteIdKey || (approvedEmailsSet.size > 0 && !approvedEmailsSet.has(estudianteIdKey))) {
+                        return;
+                    }
+
+                    const evaluacion = evaluacionesMap[r.evaluacionId] || evaluacionesMap[r.cuestionarioId];
+                    if (!evaluacion) {
+                        respuestasEvaluacionesOrphanas.push(docSnap);
+                        return;
+                    }
+                    const usuario = usersMap[estudianteIdKey] || {};
                     
                     // Recalcular calificación buscando en cuestionarios
                     let calificacionRecalculada = null;
@@ -25380,6 +25681,12 @@ REGLAS ESTRICTAS:
                     }
                 });
                 
+                if (respuestasEvaluacionesOrphanas.length > 0) {
+                    const orphanDeletes = respuestasEvaluacionesOrphanas.map(doc => deleteDoc(doc.ref));
+                    await Promise.all(orphanDeletes);
+                    console.log(`Eliminadas ${respuestasEvaluacionesOrphanas.length} respuestas huérfanas de evaluaciones`);
+                }
+
                 let respuestas = Array.from(respuestasMap.values());
 
                 // Aplicar filtros
@@ -26000,15 +26307,14 @@ REGLAS ESTRICTAS:
                     estudiantesQueRespondieron.add(docSnap.data().estudianteId);
                 });
 
-                // Cargar todos los usuarios estudiantes
-                const usersQuery = query(collection(db, 'users'), where('role', '==', 'student'));
-                const usersSnapshot = await getDocs(usersQuery);
+                // Cargar todos los usuarios y filtrar estudiantes
+                const usersSnapshot = await getDocs(collection(db, 'users'));
 
                 // Filtrar estudiantes que no han respondido
                 const estudiantesSinResponder = [];
                 usersSnapshot.forEach(docSnap => {
                     const user = docSnap.data();
-                    if (!estudiantesQueRespondieron.has(user.email)) {
+                    if (esEstudiante(user) && !estudiantesQueRespondieron.has(user.email)) {
                         estudiantesSinResponder.push({
                             id: docSnap.id,
                             ...user
@@ -26136,15 +26442,14 @@ REGLAS ESTRICTAS:
                     estudiantesQueRespondieron.add(docSnap.data().estudianteId);
                 });
 
-                // Cargar todos los usuarios estudiantes
-                const usersQuery = query(collection(db, 'users'), where('role', '==', 'student'));
-                const usersSnapshot = await getDocs(usersQuery);
+                // Cargar todos los usuarios y filtrar estudiantes
+                const usersSnapshot = await getDocs(collection(db, 'users'));
 
                 // Filtrar estudiantes que no han respondido
                 const estudiantesSinResponder = [];
                 usersSnapshot.forEach(docSnap => {
                     const user = docSnap.data();
-                    if (!estudiantesQueRespondieron.has(user.email)) {
+                    if (esEstudiante(user) && !estudiantesQueRespondieron.has(user.email)) {
                         estudiantesSinResponder.push({
                             id: docSnap.id,
                             ...user

@@ -915,7 +915,7 @@
     <script type="module">
 // =================== IMPORTS ===================
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-app.js';
-import { getFirestore, doc, getDoc, setDoc, collection, query, where, getDocs, updateDoc, addDoc, limit } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-firestore.js';
+import { getFirestore, doc, getDoc, setDoc, collection, query, where, getDocs, updateDoc, addDoc, limit, runTransaction } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-firestore.js';
 
 // =================== CONFIGURACIÓN ===================
 const firebaseConfig = window.FIREBASE_CONFIG;
@@ -1636,6 +1636,44 @@ window.submitQuiz = async function() {
         // Guardar/Actualizar en Firestore (siempre sobrescribe con el último intento)
         await setDoc(docRef, respuestasData);
         console.log('Respuesta guardada exitosamente en Firebase:', docId);
+
+        // Otorgar puntos por completar evaluación
+        let puntosPorEvaluacion = 50;
+        let puntosOtorgados = false;
+        try {
+            console.log('Obteniendo configuración de gamificación para evaluación...');
+            const configSnapshot = await getDoc(doc(db, 'configuracion', 'gamificacion'));
+            if (configSnapshot.exists()) {
+                puntosPorEvaluacion = configSnapshot.data().puntosEvaluacion || 50;
+                console.log('Puntos por evaluación:', puntosPorEvaluacion);
+            }
+            
+            const userId = currentUser.id || currentUser.email;
+            const userRef = doc(db, 'users', userId);
+            
+            await runTransaction(db, async (transaction) => {
+                const userDoc = await transaction.get(userRef);
+                const currentPuntos = userDoc.exists() ? (userDoc.data().puntos || 0) : 0;
+                const nuevosPuntos = currentPuntos + puntosPorEvaluacion;
+                
+                if (userDoc.exists()) {
+                    transaction.update(userRef, { puntos: nuevosPuntos });
+                } else {
+                    transaction.set(userRef, {
+                        email: currentUser.email,
+                        nombre: currentUser.nombre || currentUser.name || currentUser.email,
+                        puntos: puntosPorEvaluacion,
+                        fechaCreacion: new Date()
+                    });
+                }
+            });
+            
+            puntosOtorgados = true;
+            console.log('Puntos de evaluación otorgados exitosamente');
+        } catch (pointsError) {
+            console.error('Error otorgando puntos por evaluación:', pointsError);
+            puntosOtorgados = false;
+        }
 
         // Actualizar calificaciones de módulos si corresponde
         if (respuestasData.calificada && respuestasData.calificacion !== null) {
