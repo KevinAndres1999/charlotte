@@ -87,7 +87,6 @@ app.use(express.json());
 // ============================================
 // CONFIGURACIÓN DE CARGA DE VIDEOS
 // ============================================
-const fs = require('fs');
 const videosDir = path.join(__dirname, 'videos');
 
 // Crear directorio de videos si no existe
@@ -337,7 +336,6 @@ app.use('/videos', express.static(path.join(__dirname, 'videos')));
 
 // Endpoint para listar videos disponibles
 app.get('/api/videos/list', (req, res) => {
-  const fs = require('fs');
   const videosPath = path.join(__dirname, 'videos');
   try {
     const files = fs.readdirSync(videosPath)

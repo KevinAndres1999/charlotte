@@ -14,7 +14,8 @@
  * }
  */
 
-const fetch = require('node-fetch');
+// Use native fetch available in Node.js 18+
+// const fetch = require('node-fetch'); // No longer needed
 
 exports.handler = async (event) => {
   // Solo permitir POST

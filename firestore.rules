@@ -27,6 +27,8 @@ service cloud.firestore {
     // CLASES
     match /classes/{document} { allow read: if true; allow write: if isAuthenticated(); }
     match /class_chunks/{document} { allow read: if true; allow write: if isAuthenticated(); }
+    match /clases/{document} { allow read: if isAuthenticated(); allow write: if isAuthenticated(); }
+    match /clases/{claseId}/materiales/{document} { allow read: if isAuthenticated(); allow write: if isAuthenticated(); }
 
     // ACTIVIDADES
     match /activities/{document} { allow read: if true; allow write: if isAuthenticated(); }
@@ -36,13 +38,36 @@ service cloud.firestore {
     match /materials/{document} { allow read: if true; allow write: if isAuthenticated(); }
 
     // EVALUACIONES Y CUESTIONARIOS
-    match /cuestionarios/{document} { allow read, write: if isAuthenticated(); }
-    match /evaluaciones/{document} { allow read, write: if isAuthenticated(); }
-    match /respuestasEvaluaciones/{document} { allow read, write: if isAuthenticated(); }
-    match /reintentosEvaluaciones/{document} { allow read, write: if isAuthenticated(); }
-    match /resultados_evaluaciones/{document} { allow read, write: if isAuthenticated(); }
-    match /respuestasCuestionarios/{document} { allow read, write: if isAuthenticated(); }
-    match /respuestas/{document} { allow read, write: if isAuthenticated(); }
+    // Los estudiantes pueden leer cuestionarios (sea autenticados o con sesión)
+    // La seguridad se maneja en la aplicación (login, verificaciones de intentos, etc)
+    match /cuestionarios/{document} { 
+      allow read: if true; 
+      allow write: if isAuthenticated(); 
+    }
+    match /evaluaciones/{document} { 
+      allow read: if true; 
+      allow write: if isAuthenticated(); 
+    }
+    match /respuestasEvaluaciones/{document} { 
+      allow read: if isAuthenticated(); 
+      allow write: if isAuthenticated(); 
+    }
+    match /reintentosEvaluaciones/{document} { 
+      allow read: if isAuthenticated(); 
+      allow write: if isAuthenticated(); 
+    }
+    match /resultados_evaluaciones/{document} { 
+      allow read: if isAuthenticated(); 
+      allow write: if isAuthenticated(); 
+    }
+    match /respuestasCuestionarios/{document} { 
+      allow read: if isAuthenticated(); 
+      allow write: if isAuthenticated(); 
+    }
+    match /respuestas/{document} { 
+      allow read: if isAuthenticated(); 
+      allow write: if isAuthenticated(); 
+    }
 
     // ENTREGAS Y CALIFICACIONES
     match /entregas/{document} { allow read, write: if isAuthenticated(); }

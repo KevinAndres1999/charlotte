@@ -794,17 +794,102 @@
             margin-bottom: 0.5rem;
         }
 
-        @media (max-width: 768px) {
-            .open-answer-review {
-                grid-template-columns: 1fr;
-                gap: 1rem;
-            }
-            
-            .question-header {
-                flex-direction: column;
-                align-items: flex-start;
-                gap: 0.5rem;
-            }
+        /* ===== TIPOS PREMIUM DE PREGUNTAS ===== */
+        /* Verdadero/Falso */
+        .vf-options { display: flex; gap: 1rem; margin-top: 1rem; flex-wrap: wrap; }
+        .vf-btn {
+            flex: 1; min-width: 140px; padding: 1.2rem 1.5rem;
+            border: 3px solid #e2e8f0; border-radius: 16px; background: #fff;
+            font-size: 1.15rem; font-weight: 600; cursor: pointer;
+            transition: all 0.2s; display: flex; align-items: center; justify-content: center; gap: 0.5rem;
+        }
+        .vf-btn:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(0,0,0,0.1); }
+        .vf-btn.selected-true { border-color: #48bb78; background: linear-gradient(135deg,#c6f6d5,#9ae6b4); color: #22543d; }
+        .vf-btn.selected-false { border-color: #fc8181; background: linear-gradient(135deg,#fed7d7,#fc8181); color: #742a2a; }
+
+        /* Completar espacios */
+        .completar-text { font-size: 1.1rem; line-height: 2.2; color: #2d3748; }
+        .blank-input {
+            display: inline-block; min-width: 120px; border: none; border-bottom: 3px solid #667eea;
+            padding: 2px 8px; font-size: 1rem; font-weight: 600; color: #4c51bf; background: #ebf4ff;
+            border-radius: 4px 4px 0 0; text-align: center; outline: none; transition: all 0.2s;
+        }
+        .blank-input:focus { background: #c3dafe; border-bottom-color: #4c51bf; }
+        .blank-input.correct { background: #c6f6d5; border-bottom-color: #38a169; color: #22543d; }
+        .blank-input.incorrect { background: #fed7d7; border-bottom-color: #e53e3e; color: #742a2a; }
+
+        /* Relacionar pares */
+        .relacionar-container { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin-top: 1rem; }
+        .relacionar-col { display: flex; flex-direction: column; gap: 0.5rem; }
+        .relacionar-col h4 { font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.05em; color: #667eea; margin-bottom: 0.25rem; }
+        .rel-item {
+            padding: 0.75rem 1rem; border: 2px solid #e2e8f0; border-radius: 10px; cursor: pointer;
+            transition: all 0.2s; font-size: 0.95rem; font-weight: 500; background: #fff; text-align: center;
+        }
+        .rel-item:hover { border-color: #667eea; background: #ebf4ff; }
+        .rel-item.selected { border-color: #667eea; background: linear-gradient(135deg,#ebf4ff,#e0e7ff); color: #4c51bf; font-weight: 700; box-shadow: 0 0 0 3px rgba(102,126,234,0.2); }
+        .rel-item.matched { border-color: #48bb78; background: linear-gradient(135deg,#c6f6d5,#9ae6b4); color: #22543d; cursor: default; }
+        .rel-item.matched-incorrect { border-color: #fc8181; background: #fed7d7; color: #742a2a; }
+        .rel-item.correct { border-color: #38a169; background: #c6f6d5 !important; color: #22543d !important; }
+        .rel-item.revision-incorrect { border-color: #e53e3e; background: #fed7d7 !important; color: #742a2a !important; }
+        @media (max-width: 600px) { .relacionar-container { grid-template-columns: 1fr; } }
+
+        /* Clasificar */
+        .clasificar-container { margin-top: 1rem; }
+        .clasificar-elements { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1.5rem; padding: 1rem; background: #f7fafc; border-radius: 10px; border: 2px dashed #cbd5e0; }
+        .clasificar-item {
+            padding: 0.5rem 1.1rem; border: 2px solid #667eea; border-radius: 20px; background: #fff;
+            cursor: pointer; font-size: 0.95rem; font-weight: 500; transition: all 0.2s;
+        }
+        .clasificar-item:hover { background: #ebf4ff; transform: scale(1.03); }
+        .clasificar-item.placed { opacity: 0.4; pointer-events: none; }
+        .clasificar-cats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; }
+        .clasificar-cat { border: 2px solid #e2e8f0; border-radius: 10px; padding: 0.75rem; min-height: 80px; background: #fff; transition: all 0.2s; }
+        .clasificar-cat.drag-over { border-color: #667eea; background: #ebf4ff; }
+        .clasificar-cat h4 { font-size: 0.85rem; color: #667eea; margin-bottom: 0.5rem; text-transform: uppercase; letter-spacing: 0.05em; }
+        .clasificar-cat-items { display: flex; flex-wrap: wrap; gap: 0.4rem; min-height: 40px; }
+        .clasificar-placed-item {
+            padding: 0.35rem 0.8rem; border-radius: 14px; background: #e0e7ff; border: 1px solid #a5b4fc;
+            font-size: 0.88rem; cursor: pointer; transition: all 0.15s;
+        }
+        .clasificar-placed-item:hover { background: #c7d2fe; }
+        .clasificar-placed-item.correct { background: #c6f6d5; border-color: #68d391; }
+        .clasificar-placed-item.incorrect { background: #fed7d7; border-color: #fc8181; }
+
+        /* Ordenar */
+        .ordenar-container { margin-top: 1rem; }
+        .ordenar-list { display: flex; flex-direction: column; gap: 0.6rem; }
+        .ordenar-item {
+            display: flex; align-items: center; gap: 0.75rem;
+            padding: 0.85rem 1rem; border: 2px solid #e2e8f0; border-radius: 10px; background: #fff;
+            cursor: grab; transition: all 0.2s; user-select: none;
+        }
+        .ordenar-item:active { cursor: grabbing; box-shadow: 0 8px 24px rgba(0,0,0,0.15); transform: scale(1.02); }
+        .ordenar-item.drag-over { border-color: #667eea; background: #ebf4ff; }
+        .ordenar-handle { color: #a0aec0; font-size: 1rem; flex-shrink: 0; }
+        .ordenar-num { width: 28px; height: 28px; background: #667eea; color: #fff; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 0.8rem; font-weight: 700; flex-shrink: 0; }
+        .ordenar-item.correct-order { border-color: #38a169; background: #f0fff4; }
+        .ordenar-item.wrong-order { border-color: #e53e3e; background: #fff5f5; }
+
+        /* Escritura libre */
+        .escritura-container { margin-top: 1rem; }
+        .rubrica-box { background: #f0fff4; border: 1px solid #9ae6b4; border-radius: 8px; padding: 0.85rem 1rem; margin-bottom: 1rem; }
+        .rubrica-box h4 { color: #276749; font-size: 0.9rem; margin-bottom: 0.4rem; display: flex; align-items: center; gap: 0.4rem; }
+        .rubrica-box p { color: #2f855a; font-size: 0.9rem; margin: 0; line-height: 1.5; }
+        .escritura-textarea {
+            width: 100%; min-height: 130px; padding: 1rem; border: 2px solid #e2e8f0;
+            border-radius: 10px; font-size: 1rem; line-height: 1.6; resize: vertical;
+            font-family: inherit; transition: border-color 0.2s;
+        }
+        .escritura-textarea:focus { outline: none; border-color: #667eea; box-shadow: 0 0 0 3px rgba(102,126,234,0.15); }
+        .word-count { text-align: right; font-size: 0.8rem; color: #718096; margin-top: 0.25rem; }
+        .word-count.ok { color: #38a169; }
+
+        /* Tipo badge */
+        .question-type-badge {
+            display: inline-flex; align-items: center; gap: 0.35rem;
+            padding: 0.2rem 0.75rem; border-radius: 20px; font-size: 0.78rem; font-weight: 600;
+            background: linear-gradient(135deg,#667eea,#764ba2); color: #fff; margin-bottom: 0.5rem;
         }
     </style>
 </head>
@@ -915,11 +1000,13 @@
     <script type="module">
 // =================== IMPORTS ===================
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-app.js';
+import { getAuth, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-auth.js';
 import { getFirestore, doc, getDoc, setDoc, collection, query, where, getDocs } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-firestore.js';
 
 // =================== CONFIGURACIÓN ===================
 const firebaseConfig = window.FIREBASE_CONFIG;
 const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
 const db = getFirestore(app);
 
 // =================== VARIABLES GLOBALES ===================
@@ -930,32 +1017,67 @@ let timer = null;
 let timeLeft = 0;
 let currentUser = null;
 let intentosRealizados = 0;
+let revisionCalificacion = null;
+let isRevisionMode = false;
 
 // =================== INICIALIZACIÓN ===================
 document.addEventListener('DOMContentLoaded', () => {
-    console.log('DOM loaded, starting quiz loading...');
+    console.log('DOM loaded, waiting for Firebase Auth...');
 
-    // Verificar autenticación
-    currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
-    console.log('Current user:', currentUser);
+    // Verificar autenticación con Firebase Auth primero
+    onAuthStateChanged(auth, async (firebaseUser) => {
+        if (firebaseUser) {
+            console.log('Firebase user authenticated:', firebaseUser.email);
+            
+            // Obtener usuario de sesión también
+            currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
+            console.log('Current session user:', currentUser);
 
-    if (!currentUser || currentUser.role !== 'student') {
-        console.log('Redirecting to login - no valid user');
-        window.location.href = 'login.html';
-        return;
-    }
+            if (!currentUser || currentUser.role !== 'student') {
+                console.log('Redirecting to login - no valid session user');
+                window.location.href = 'login.html';
+                return;
+            }
 
-    // Obtener ID del cuestionario de la URL
-    const urlParams = new URLSearchParams(window.location.search);
-    const quizId = urlParams.get('id');
-    console.log('Quiz ID from URL:', quizId);
+            // Obtener ID del cuestionario de la URL
+            const urlParams = new URLSearchParams(window.location.search);
+            const quizId = urlParams.get('id');
+            console.log('Quiz ID from URL:', quizId);
 
-    if (!quizId) {
-        showError('ID de cuestionario no proporcionado');
-        return;
-    }
+            if (!quizId) {
+                showError('ID de cuestionario no proporcionado');
+                return;
+            }
 
-    loadQuiz(quizId);
+            // Cargar cuestionario
+            await loadQuiz(quizId);
+        } else {
+            console.log('No Firebase user - trying session user fallback');
+            
+            // Fallback: usar sesión si Firebase Auth no está disponible
+            currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
+            console.log('Fallback session user:', currentUser);
+
+            if (!currentUser || currentUser.role !== 'student') {
+                console.log('Redirecting to login - no valid user');
+                window.location.href = 'login.html';
+                return;
+            }
+
+            // Obtener ID del cuestionario de la URL
+            const urlParams = new URLSearchParams(window.location.search);
+            const quizId = urlParams.get('id');
+            console.log('Quiz ID from URL:', quizId);
+
+            if (!quizId) {
+                showError('ID de cuestionario no proporcionado');
+                return;
+            }
+
+            // Cargar cuestionario (sin Firebase Auth, pero Firestore lo permitirá)
+            await loadQuiz(quizId);
+        }
+    });
 });
 
 // =================== FUNCIONES PARA REVISIÓN DE RESPUESTAS ===================
@@ -999,6 +1121,20 @@ async function loadRespuestasParaRevision(quizId, estudianteEmail) {
         answers = respuestaData.preguntasDetalladas ? 
             respuestaData.preguntasDetalladas.map(p => p.respuestaEstudiante) : 
             respuestaData.respuestas || [];
+        
+        // Almacenar información de calificación para modo revisión
+        revisionCalificacion = {
+            calificacionAutomatica: respuestaData.calificacionAutomatica || 0,
+            calificacionAbiertas: respuestaData.calificacionAbiertas || 0,
+            calificacion: respuestaData.calificacion || 0,
+            calificada: respuestaData.calificada || false,
+            correctas: respuestaData.correctas || 0,
+            totalAutoGradable: respuestaData.totalAutoGradable || currentQuiz.preguntas.length,
+            preguntasAbiertas: respuestaData.preguntasAbiertas || [],
+            fechaEnvio: respuestaData.fechaEnvio,
+            tiempoUsado: respuestaData.tiempoUsado
+        };
+        isRevisionMode = true;
         
         // Configurar UI para modo revisión
         document.getElementById('quizTitle').textContent = `${currentQuiz.titulo} - Revisión de Respuestas`;
@@ -1191,75 +1327,264 @@ function renderQuiz() {
     console.log('=== QUIZ RENDERING COMPLETE ===');
 }
 
-function renderQuizRevision() {
-    console.log('=== RENDERING QUIZ REVISION ===');
+async function mostrarResultadoPremium(respuestasData, puntosPorCuestionario, puntosOtorgados) {
+    console.log('Mostrando resultado premium:', respuestasData);
     
     const container = document.getElementById('questionsContainer');
+    
+    // Calcular estadísticas
+    const correctas = respuestasData.correctas || 0;
+    const total = respuestasData.totalAutoGradable || currentQuiz.preguntas.length;
+    const calificacion = respuestasData.calificacion || respuestasData.calificacionAutomatica;
+    const aprobado = calificacion >= 70;
+    
+    // Crear HTML IDÉNTICO a actividades interactivas
+    const resultadoHTML = `
+        <div class="resultado-interactivo">
+            <div class="resultado-circulo ${aprobado ? 'aprobado' : 'reprobado'}">
+                <div class="resultado-pct">${Math.round(calificacion)}%</div>
+                <div class="resultado-label">${aprobado ? '¡Aprobado!' : 'Intenta de nuevo'}</div>
+            </div>
+            <div class="resultado-info">
+                <p><i class="fas fa-calendar"></i> Completado: ${new Date().toLocaleDateString('es-ES', {hour:'2-digit',minute:'2-digit'})}</p>
+                <p><i class="fas fa-trophy"></i> Mínimo para aprobar: ${currentQuiz.puntuacionMinima || 70}%</p>
+            </div>
+            ${!aprobado ? `
+                <button class="btn-modal btn-primary-modal" onclick="location.reload()">
+                    <i class="fas fa-redo"></i> Intentar de nuevo
+                </button>
+            ` : ''}
+            <div class="resultado-detalles">
+                <h4><i class="fas fa-list-check"></i> Detalle por pregunta</h4>
+                ${(respuestasData.preguntasDetalladas || []).map((d, idx) => `
+                    <div class="detalle-item ${d.correcta ? 'correcto' : 'incorrecto'}">
+                        <span class="detalle-num">${idx + 1}</span>
+                        <span><i class="fas ${d.correcta ? 'fa-check' : 'fa-times'}"></i> ${d.tipo}: ${d.correcta ? 'Correcta' : 'Incorrecta'}</span>
+                    </div>
+                `).join('')}
+            </div>
+        </div>
+    `;
+    
+    // Reemplazar contenido del container
+    container.innerHTML = resultadoHTML;
+    
+    // Marcar cuestionario como calificado
+    isRevisionMode = true;
+    revisionCalificacion = respuestasData;
+}
+
+function verRevisionDetallada() {
+    const container = document.getElementById('questionsContainer');
+    
+    // Preparar currentQuiz.preguntas con detalles de respuestas
+    if (revisionCalificacion && revisionCalificacion.preguntasDetalladas) {
+        revisionCalificacion.preguntasDetalladas.forEach((detalle, index) => {
+            if (currentQuiz.preguntas[index]) {
+                currentQuiz.preguntas[index].respuestaEstudiante = detalle.respuestaEstudiante;
+                currentQuiz.preguntas[index].correcta = detalle.correcta;
+                currentQuiz.preguntas[index].respuestaCorrecta = detalle.respuestaCorrecta;
+                if (detalle.opciones) currentQuiz.preguntas[index].opciones = detalle.opciones;
+                if (detalle.respuestasCorrectas) currentQuiz.preguntas[index].respuestas = detalle.respuestasCorrectas;
+                if (detalle.pares) currentQuiz.preguntas[index].pares = detalle.pares;
+                if (detalle.elementos) currentQuiz.preguntas[index].elementos = detalle.elementos;
+                if (detalle.categorias) currentQuiz.preguntas[index].categorias = detalle.categorias;
+                if (detalle.itemsCorrectos) currentQuiz.preguntas[index].itemsCorrectos = detalle.itemsCorrectos;
+            }
+        });
+    }
+    
+    // Mostrar la revisión con todas las respuestas
+    renderQuizRevision();
+}
+
+function volverAlCuestionario() {
+    const container = document.getElementById('questionsContainer');
+    
+    // Volver a mostrar la tarjeta de resultado
+    if (revisionCalificacion) {
+        const correctas = revisionCalificacion.correctas || 0;
+        const total = revisionCalificacion.totalAutoGradable || currentQuiz.preguntas.length;
+        const calificacion = revisionCalificacion.calificacion || revisionCalificacion.calificacionAutomatica;
+        const aprobado = calificacion >= 70;
+        
+        const resultadoHTML = `
+            <div class="resultado-interactivo">
+                <div class="resultado-circulo ${aprobado ? 'aprobado' : 'reprobado'}">
+                    <div class="resultado-pct">${Math.round(calificacion)}%</div>
+                    <div class="resultado-label">${aprobado ? '¡Aprobado!' : 'Intenta de nuevo'}</div>
+                </div>
+                <div class="resultado-info">
+                    <p><i class="fas fa-calendar"></i> Completado: ${new Date().toLocaleDateString('es-ES', {hour:'2-digit',minute:'2-digit'})}</p>
+                    <p><i class="fas fa-trophy"></i> Mínimo para aprobar: ${currentQuiz.puntuacionMinima || 70}%</p>
+                </div>
+                ${!aprobado ? `
+                    <button class="btn-modal btn-primary-modal" onclick="location.reload()">
+                        <i class="fas fa-redo"></i> Intentar de nuevo
+                    </button>
+                ` : ''}
+                <div class="resultado-detalles">
+                    <h4><i class="fas fa-list-check"></i> Detalle por pregunta</h4>
+                    ${(revisionCalificacion.preguntasDetalladas || []).map((d, idx) => `
+                        <div class="detalle-item ${d.correcta ? 'correcto' : 'incorrecto'}">
+                            <span class="detalle-num">${idx + 1}</span>
+                            <span><i class="fas ${d.correcta ? 'fa-check' : 'fa-times'}"></i> ${d.tipo}: ${d.correcta ? 'Correcta' : 'Incorrecta'}</span>
+                        </div>
+                    `).join('')}
+                </div>
+            </div>
+        `;
+        
+        container.innerHTML = resultadoHTML;
+    }
+}
+
+function renderQuizRevision() {
+    console.log('=== RENDERING QUIZ REVISION ===');
+    const container = document.getElementById('questionsContainer');
     container.innerHTML = '';
+    const tipoIconos = {quiz:'🔘',multiple:'🔘',verdadero_falso:'✅',completar:'✏️',relacionar:'🔗',clasificar:'📂',ordenar:'🔢',escritura_libre:'📝',open:'📝'};
+    const tipoLabels = {quiz:'Opción Múltiple',multiple:'Opción Múltiple',verdadero_falso:'Verdadero/Falso',completar:'Completar Espacios',relacionar:'Relacionar',clasificar:'Clasificar',ordenar:'Ordenar',escritura_libre:'Respuesta Libre',open:'Respuesta Libre'};
 
     currentQuiz.preguntas.forEach((pregunta, index) => {
         const questionCard = document.createElement('div');
         questionCard.className = `question-card revision-mode ${index === currentQuestionIndex ? 'active' : ''}`;
         questionCard.id = `question-${index}`;
 
+        const tipo = pregunta.tipo || 'multiple';
+        const icono = tipoIconos[tipo] || '❓';
+        const label = tipoLabels[tipo] || tipo;
+        const respuestaEstudiante = pregunta.respuestaEstudiante;
+        const esCorrecta = pregunta.correcta;
+        const explicacion = pregunta.explicacion || 'Sin explicación disponible';
+
         let optionsHtml = '';
-        let respuestaCorrecta = pregunta.respuestaCorrecta;
-        let respuestaEstudiante = pregunta.respuestaEstudiante;
-        let esCorrecta = pregunta.correcta;
-        let explicacion = pregunta.explicacion || 'Sin explicación disponible';
-
-        if (pregunta.tipo === 'multiple' && pregunta.opciones && pregunta.opciones.length > 0) {
-            optionsHtml = pregunta.opciones.map((opcion, opcionIndex) => {
-                let claseOpcion = 'option';
-                
-                if (opcionIndex === respuestaCorrecta) {
-                    claseOpcion += ' correct';
-                }
-                
-                if (opcionIndex === respuestaEstudiante) {
-                    claseOpcion += respuestaEstudiante === respuestaCorrecta ? ' selected-correct' : ' selected-incorrect';
-                }
-                
-                return `<div class="${claseOpcion}">${opcion}</div>`;
-            }).join('');
-        } else {
-            // Para preguntas abiertas
-            optionsHtml = `
-                <div class="open-answer-review">
-                    <div class="student-answer">
-                        <strong>Tu respuesta:</strong><br>
-                        ${respuestaEstudiante || 'Sin respuesta'}
-                    </div>
-                    <div class="correct-answer">
-                        <strong>Respuesta esperada:</strong><br>
-                        ${respuestaCorrecta || 'Pregunta abierta - requiere calificación manual'}
-                    </div>
-                </div>
-            `;
-        }
-
         let statusHtml = '';
-        if (pregunta.tipo === 'multiple') {
-            if (esCorrecta === true) {
-                statusHtml = '<div class="answer-status correct">✅ Correcta</div>';
-            } else if (esCorrecta === false) {
-                statusHtml = '<div class="answer-status incorrect">❌ Incorrecta</div>';
-            } else {
-                statusHtml = '<div class="answer-status pending">⏳ Pendiente de calificación</div>';
-            }
-        } else {
-            statusHtml = '<div class="answer-status open">📝 Pregunta abierta</div>';
+
+        if (tipo === 'multiple' || tipo === 'quiz') {
+            const corrIdx = pregunta.respuestaCorrecta;
+            optionsHtml = (pregunta.opciones || []).map((opcion, i) => {
+                let clase = 'option';
+                if (i === corrIdx) clase += ' correct';
+                if (i === respuestaEstudiante) clase += (respuestaEstudiante === corrIdx ? ' selected-correct' : ' selected-incorrect');
+                return `<div class="${clase}">${String.fromCharCode(65+i)}) ${opcion}</div>`;
+            }).join('');
+            statusHtml = esCorrecta ? '<div class="answer-status correct">✅ Correcta</div>' : '<div class="answer-status incorrect">❌ Incorrecta</div>';
+
+        } else if (tipo === 'verdadero_falso') {
+            const corrBool = pregunta.respuestaCorrecta;
+            const esBien = respuestaEstudiante === corrBool;
+            optionsHtml = `<div class="vf-options">
+                <div class="vf-btn ${corrBool===true?(esBien?'selected-true':''):''}" style="cursor:default;${corrBool===true?'border-color:#48bb78;':''}">
+                    ✅ Verdadero ${corrBool===true?'← Correcta':''}
+                </div>
+                <div class="vf-btn ${corrBool===false?(esBien?'selected-false':''):''}" style="cursor:default;${corrBool===false?'border-color:#48bb78;':''}">
+                    ❌ Falso ${corrBool===false?'← Correcta':''}
+                </div>
+            </div>
+            <div style="margin-top:8px;padding:6px 12px;border-radius:8px;background:${esBien?'#d4edda':'#f8d7da'};color:${esBien?'#155724':'#721c24'};font-weight:600;font-size:0.9rem;">
+                Tu respuesta: <b>${respuestaEstudiante === true ? 'Verdadero' : respuestaEstudiante === false ? 'Falso' : 'Sin respuesta'}</b>
+            </div>`;
+            statusHtml = esBien ? '<div class="answer-status correct">✅ Correcta</div>' : '<div class="answer-status incorrect">❌ Incorrecta</div>';
+
+        } else if (tipo === 'completar') {
+            const esperadas = pregunta.respuestas || [];
+            const blanks = respuestaEstudiante || [];
+            let textoCompleto = (pregunta.texto || pregunta.pregunta || '');
+            let textoParts = textoCompleto.split('[BLANK]');
+            let html = '<div class="completar-text">';
+            textoParts.forEach((part, i) => {
+                html += part.replace(/\n/g,'<br>');
+                if (i < textoParts.length - 1) {
+                    const resp = blanks[i] || '';
+                    const correct = (resp.trim().toLowerCase() === (esperadas[i]||'').trim().toLowerCase());
+                    const feedbackSpan = `<span style="font-size:0.8rem;color:${correct?'#38a169':'#e53e3e'}">${correct?'✓':`✗ (${esperadas[i]||''})`}</span>`;
+                    html += `<input type="text" class="blank-input ${correct?'correct':'incorrect'}" value="${resp.replace(/"/g,'&quot;')}" readonly>${feedbackSpan}`;
+                }
+            });
+            html += '</div>';
+            optionsHtml = html;
+            const allCorrect = esperadas.every((e,i) => (blanks[i]||'').trim().toLowerCase() === e.trim().toLowerCase());
+            statusHtml = allCorrect ? '<div class="answer-status correct">✅ Correcta</div>' : '<div class="answer-status incorrect">❌ Incorrecta</div>';
+
+        } else if (tipo === 'relacionar') {
+            const pares = pregunta.pares || [];
+            const matched = respuestaEstudiante || {};
+            const derechas = window._relacionarDerechas?.[index] || pares.map(p => p.derecha);
+            let correctCount = 0;
+            optionsHtml = `<div class="relacionar-container">
+                <div class="relacionar-col"><h4>Términos</h4>
+                    ${pares.map((par, li) => `<div class="rel-item matched" style="cursor:default;">${par.izquierda}</div>`).join('')}
+                </div>
+                <div class="relacionar-col"><h4>Tu respuesta → Correcto</h4>
+                    ${pares.map((par, li) => {
+                        const rightIdx = matched[li];
+                        const tuResp = rightIdx !== undefined ? derechas[rightIdx] : 'Sin respuesta';
+                        const correct = tuResp === par.derecha;
+                        if (correct) correctCount++;
+                        return `<div class="rel-item ${correct?'correct':'revision-incorrect'}" style="cursor:default;font-size:0.85rem;">
+                            ${tuResp} ${correct?'✓':'✗ → '+par.derecha}
+                        </div>`;
+                    }).join('')}
+                </div>
+            </div>`;
+            statusHtml = correctCount === pares.length ? '<div class="answer-status correct">✅ Todo correcto</div>' : `<div class="answer-status incorrect">❌ ${correctCount}/${pares.length} correctas</div>`;
+
+        } else if (tipo === 'clasificar') {
+            const categorias = pregunta.categorias || [];
+            const elementos = pregunta.elementos || [];
+            const placed = respuestaEstudiante || {};
+            let correctCount = 0;
+            optionsHtml = `<div class="clasificar-cats">
+                ${categorias.map((cat, ci) => `
+                    <div class="clasificar-cat">
+                        <h4>${cat}</h4>
+                        <div class="clasificar-cat-items">
+                            ${elementos.map((el, ei) => {
+                                if (placed[ei] !== ci) return '';
+                                const isCorrect = el.categoria === cat;
+                                if (isCorrect) correctCount++;
+                                return `<div class="clasificar-placed-item ${isCorrect?'correct':'incorrect'}">${el.texto} ${isCorrect?'✓':'✗'}</div>`;
+                            }).join('')}
+                        </div>
+                    </div>
+                `).join('')}
+            </div>`;
+            statusHtml = correctCount === elementos.length ? '<div class="answer-status correct">✅ Todo correcto</div>' : `<div class="answer-status incorrect">❌ ${correctCount}/${elementos.length} correctas</div>`;
+
+        } else if (tipo === 'ordenar') {
+            const respOrden = respuestaEstudiante || [];
+            const itemsCorrectos = pregunta.itemsCorrectos || pregunta.items || [];
+            optionsHtml = `<div class="ordenar-list">
+                ${respOrden.map((item, i) => {
+                    const correct = item === itemsCorrectos[i];
+                    return `<div class="ordenar-item ${correct?'correct-order':'wrong-order'}" style="cursor:default;">
+                        <span class="ordenar-num">${i+1}</span>
+                        <span style="flex:1">${item}</span>
+                        <span>${correct?'✓':'✗ → '+itemsCorrectos[i]}</span>
+                    </div>`;
+                }).join('')}
+            </div>`;
+            const allOk = itemsCorrectos.every((item,i) => item === respOrden[i]);
+            statusHtml = allOk ? '<div class="answer-status correct">✅ Orden correcto</div>' : '<div class="answer-status incorrect">❌ Orden incorrecto</div>';
+
+        } else { // escritura_libre / open
+            optionsHtml = `<div class="open-answer-review">
+                <div class="student-answer">
+                    <strong>Tu respuesta:</strong><br>${respuestaEstudiante || 'Sin respuesta'}
+                </div>
+                ${pregunta.rubrica ? `<div class="correct-answer"><strong>Rúbrica:</strong><br>${pregunta.rubrica}</div>` : ''}
+            </div>`;
+            statusHtml = '<div class="answer-status open">📝 Respuesta libre - calificación manual</div>';
         }
 
         questionCard.innerHTML = `
             <div class="question-header">
-                <h3>Pregunta ${index + 1}</h3>
+                <h3><span class="question-type-badge">${icono} ${label}</span> Pregunta ${index + 1}</h3>
                 ${statusHtml}
             </div>
             <div class="question-text">${pregunta.pregunta || pregunta.texto || `Pregunta ${index + 1}`}</div>
-            <div class="options-container">
-                ${optionsHtml}
-            </div>
+            <div class="options-container">${optionsHtml}</div>
             <div class="explanation-container">
                 <h4>Explicación:</h4>
                 <p>${explicacion}</p>
@@ -1280,14 +1605,21 @@ function renderQuestions() {
     const container = document.getElementById('questionsContainer');
     container.innerHTML = '';
 
+    const tipoIconos = {quiz:'🔘',multiple:'🔘',verdadero_falso:'✅',completar:'✏️',relacionar:'🔗',clasificar:'📂',ordenar:'🔢',escritura_libre:'📝',open:'📝'};
+    const tipoLabels = {quiz:'Opción Múltiple',multiple:'Opción Múltiple',verdadero_falso:'Verdadero/Falso',completar:'Completar Espacios',relacionar:'Relacionar',clasificar:'Clasificar',ordenar:'Ordenar',escritura_libre:'Respuesta Libre',open:'Respuesta Libre'};
+
     currentQuiz.preguntas.forEach((pregunta, index) => {
         const questionCard = document.createElement('div');
         questionCard.className = `question-card ${index === currentQuestionIndex ? 'active' : ''}`;
         questionCard.id = `question-${index}`;
+        const tipo = pregunta.tipo || 'multiple';
+        const icono = tipoIconos[tipo] || '❓';
+        const label = tipoLabels[tipo] || tipo;
 
         let optionsHtml = '';
-        if (pregunta.tipo === 'multiple') {
-            optionsHtml = pregunta.opciones.map((opcion, i) => `
+
+        if (tipo === 'multiple' || tipo === 'quiz') {
+            optionsHtml = (pregunta.opciones || []).map((opcion, i) => `
                 <div class="option ${answers[index] === i ? 'selected' : ''}">
                     <div class="option-label" onclick="selectOption(${index}, ${i})">
                         <div class="option-circle"></div>
@@ -1295,20 +1627,145 @@ function renderQuestions() {
                     </div>
                 </div>
             `).join('');
-        } else {
-            optionsHtml = `
-                <div class="open-answer">
-                    <textarea 
-                        placeholder="Escribe tu respuesta aquí..." 
-                        rows="5"
-                        oninput="updateAnswer(${index}, this.value)"
-                    >${answers[index] || ''}</textarea>
+
+        } else if (tipo === 'verdadero_falso') {
+            const sel = answers[index];
+            optionsHtml = `<div class="vf-options">
+                <button type="button" class="vf-btn ${sel===true?'selected-true':''}" onclick="selectVF(${index}, true)">
+                    ✅ Verdadero
+                </button>
+                <button type="button" class="vf-btn ${sel===false?'selected-false':''}" onclick="selectVF(${index}, false)">
+                    ❌ Falso
+                </button>
+            </div>`;
+
+        } else if (tipo === 'completar') {
+            let textoCompleto = (pregunta.texto || pregunta.pregunta || '');
+            let textoParts = textoCompleto.split('[BLANK]');
+            let html = '<div class="completar-text">';
+            const blanks = answers[index] || (new Array(textoParts.length - 1).fill(''));
+            textoParts.forEach((part, i) => {
+                html += part.replace(/\n/g,'<br>');
+                if (i < textoParts.length - 1) {
+                    const blankValue = (blanks[i]||'').replace(/"/g,'&quot;');
+                    html += `<input type="text" class="blank-input" data-blank="${i}" value="${blankValue}" oninput="updateBlank(${index}, ${i}, this.value)" placeholder="___">`;
+                }
+            });
+            html += '</div>';
+            optionsHtml = html;
+
+        } else if (tipo === 'relacionar') {
+            const pares = pregunta.pares || [];
+            const matched = answers[index] || {};
+            const izquierdas = pares.map(p => p.izquierda);
+            const derechas = [...pares.map(p => p.derecha)].sort(() => Math.random() - 0.5);
+            // Store shuffled right-side order in state if not already
+            if (!window._relacionarDerechas) window._relacionarDerechas = {};
+            if (!window._relacionarDerechas[index]) {
+                window._relacionarDerechas[index] = derechas;
+            }
+            const rightItems = window._relacionarDerechas[index];
+            const selectedLeft = window._relacionarSelectedLeft?.[index];
+            
+            optionsHtml = `<p style="color:#718096;font-size:0.9rem;margin-bottom:0.5rem;">Haz clic en un término izquierdo y luego en su definición correspondiente.</p>
+            <div class="relacionar-container">
+                <div class="relacionar-col">
+                    <h4>Términos</h4>
+                    ${izquierdas.map((item, i) => {
+                        const isMatched = matched[i] !== undefined;
+                        const isSelected = selectedLeft === i;
+                        return `<div class="rel-item ${isMatched?'matched':''} ${isSelected?'selected':''}" 
+                            onclick="selectRelLeft(${index}, ${i})" data-left="${i}">${item}</div>`;
+                    }).join('')}
                 </div>
-            `;
+                <div class="relacionar-col">
+                    <h4>Definiciones</h4>
+                    ${rightItems.map((item, ri) => {
+                        const isMatchedRight = Object.values(matched).includes(ri);
+                        return `<div class="rel-item ${isMatchedRight?'matched':''}"
+                            onclick="selectRelRight(${index}, ${ri})" data-right="${ri}">${item}</div>`;
+                    }).join('')}
+                </div>
+            </div>
+            <div style="margin-top:0.5rem;text-align:right;">
+                <button type="button" onclick="resetRelaciones(${index})" style="font-size:0.8rem;color:#667eea;background:none;border:none;cursor:pointer;text-decoration:underline;">↺ Reiniciar</button>
+            </div>`;
+
+        } else if (tipo === 'clasificar') {
+            const categorias = pregunta.categorias || [];
+            const elementos = pregunta.elementos || [];
+            const placed = answers[index] || {};
+            const placedEls = Object.keys(placed);
+            
+            optionsHtml = `<div class="clasificar-container">
+                <p style="color:#718096;font-size:0.9rem;">Haz clic en un elemento y luego en la categoría donde pertenece.</p>
+                <div class="clasificar-elements">
+                    ${elementos.map((el, ei) => `
+                        <div class="clasificar-item ${placedEls.includes(String(ei))?'placed':''}" 
+                            onclick="selectClasificarItem(${index}, ${ei})" 
+                            id="clas-el-${index}-${ei}">${el.texto}</div>
+                    `).join('')}
+                </div>
+                <div class="clasificar-cats">
+                    ${categorias.map((cat, ci) => `
+                        <div class="clasificar-cat" onclick="assignToCategory(${index}, ${ci})">
+                            <h4>${cat}</h4>
+                            <div class="clasificar-cat-items" id="cat-items-${index}-${ci}">
+                                ${elementos.map((el, ei) => placed[ei] === ci ? 
+                                    `<div class="clasificar-placed-item" onclick="removeFromCategory(event,${index},${ei})">${el.texto} ✕</div>` : ''
+                                ).join('')}
+                            </div>
+                        </div>
+                    `).join('')}
+                </div>
+            </div>`;
+
+        } else if (tipo === 'ordenar') {
+            const items = answers[index] || [...(pregunta.items || [])];
+            if (!answers[index]) answers[index] = [...items];
+            
+            optionsHtml = `<div class="ordenar-container">
+                <p style="color:#718096;font-size:0.9rem;">Arrastra o usa los botones para ordenar correctamente:</p>
+                <div class="ordenar-list" id="ordenar-${index}">
+                    ${items.map((item, i) => `
+                        <div class="ordenar-item" draggable="true" data-index="${i}"
+                            ondragstart="ordenarDragStart(event,${index},${i})"
+                            ondragover="ordenarDragOver(event)"
+                            ondrop="ordenarDrop(event,${index},${i})">
+                            <span class="ordenar-handle">⠿</span>
+                            <span class="ordenar-num">${i+1}</span>
+                            <span style="flex:1">${item}</span>
+                            <div style="display:flex;flex-direction:column;gap:2px;">
+                                ${i>0?`<button type="button" onclick="moveOrdenar(${index},${i},-1)" style="border:none;background:none;cursor:pointer;color:#667eea;font-size:0.85rem;">▲</button>`:'<span style="width:20px;"></span>'}
+                                ${i<items.length-1?`<button type="button" onclick="moveOrdenar(${index},${i},1)" style="border:none;background:none;cursor:pointer;color:#667eea;font-size:0.85rem;">▼</button>`:'<span style="width:20px;"></span>'}
+                            </div>
+                        </div>
+                    `).join('')}
+                </div>
+            </div>`;
+
+        } else { // escritura_libre / open
+            const rubrica = pregunta.rubrica;
+            const minLen = pregunta.longitudMinima || 50;
+            const current = answers[index] || '';
+            const wordCount = current.trim() ? current.trim().split(/\s+/).length : 0;
+            optionsHtml = `<div class="escritura-container">
+                ${rubrica ? `<div class="rubrica-box"><h4>📋 Rúbrica de evaluación</h4><p>${rubrica}</p></div>` : ''}
+                <textarea class="escritura-textarea" 
+                    placeholder="Escribe tu respuesta aquí (mínimo ${minLen} palabras)..."
+                    oninput="updateAnswer(${index}, this.value)"
+                >${current}</textarea>
+                <div class="word-count ${wordCount>=minLen?'ok':''}">
+                    ${wordCount} / ${minLen} palabras mínimas ${wordCount>=minLen?'✓':''}
+                </div>
+            </div>`;
         }
 
         questionCard.innerHTML = `
-            <div class="question-number">Pregunta ${index + 1} de ${currentQuiz.preguntas.length}</div>
+            <div class="question-number">
+                <span class="question-type-badge">${icono} ${label}</span>
+                Pregunta ${index + 1} de ${currentQuiz.preguntas.length}
+            </div>
             <div class="question-text">${pregunta.pregunta || pregunta.texto}</div>
             <div class="options">
                 ${optionsHtml}
@@ -1317,7 +1774,180 @@ function renderQuestions() {
 
         container.appendChild(questionCard);
     });
+
+    // Agregar sección de Calificación Premium
+    if (isRevisionMode && revisionCalificacion) {
+        const calificacionSection = document.createElement('div');
+        calificacionSection.style.cssText = 'margin-top: 2rem; padding: 2rem; background: linear-gradient(135deg, #0b3460 0%, #1e3a8a 100%); border-radius: 20px; color: white; box-shadow: 0 10px 40px rgba(0,0,0,0.15);';
+        
+        const totalCalificacion = revisionCalificacion.calificacion || revisionCalificacion.calificacionAutomatica;
+        const porcentaje = Math.round(totalCalificacion);
+        const estaCalificada = revisionCalificacion.calificada;
+        
+        calificacionSection.innerHTML = `
+            <div style="text-align: center;">
+                <h2 style="margin: 0 0 0.5rem 0; font-size: 1.8rem; display: flex; align-items: center; justify-content: center; gap: 0.75rem;">
+                    <i class="fas fa-trophy" style="color: #fbbf24;"></i> Tu Calificación
+                </h2>
+                <p style="margin: 0 0 1.5rem 0; opacity: 0.9; font-size: 1rem;">Revisión de tu desempeño en el cuestionario</p>
+            </div>
+
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-bottom: 2rem;">
+                <div style="background: rgba(255,255,255,0.1); padding: 1.5rem; border-radius: 15px; text-align: center;">
+                    <div style="font-size: 2.5rem; font-weight: bold; color: #fbbf24; margin-bottom: 0.5rem;">
+                        ${porcentaje}%
+                    </div>
+                    <div style="font-size: 0.95rem; opacity: 0.9;">Calificación Total</div>
+                </div>
+                
+                <div style="background: rgba(255,255,255,0.1); padding: 1.5rem; border-radius: 15px; text-align: center;">
+                    <div style="font-size: 2rem; font-weight: bold; color: #48bb78; margin-bottom: 0.5rem;">
+                        ${revisionCalificacion.calificacionAutomatica.toFixed(1)}%
+                    </div>
+                    <div style="font-size: 0.95rem; opacity: 0.9;">Preguntas Automáticas</div>
+                </div>
+                
+                ${revisionCalificacion.preguntasAbiertas.length > 0 ? `
+                    <div style="background: rgba(255,255,255,0.1); padding: 1.5rem; border-radius: 15px; text-align: center;">
+                        <div style="font-size: 2rem; font-weight: bold; color: #ec4899; margin-bottom: 0.5rem;">
+                            ${revisionCalificacion.calificacionAbiertas.toFixed(1)}%
+                        </div>
+                        <div style="font-size: 0.95rem; opacity: 0.9;">Preguntas Abiertas</div>
+                    </div>
+                ` : ''}
+            </div>
+
+            <div style="background: rgba(255,255,255,0.1); padding: 1.5rem; border-radius: 15px; margin-bottom: 1.5rem;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+                    <span style="font-weight: 600;">Progreso General</span>
+                    <span style="font-size: 1.2rem; font-weight: bold; color: #fbbf24;">${porcentaje}%</span>
+                </div>
+                <div style="background: rgba(255,255,255,0.2); border-radius: 15px; height: 16px; overflow: hidden;">
+                    <div style="background: linear-gradient(90deg, #48bb78 0%, #fbbf24 50%, #f87171 100%); height: 100%; width: ${porcentaje}%; transition: width 0.5s ease; border-radius: 15px;"></div>
+                </div>
+            </div>
+
+            ${!estaCalificada && revisionCalificacion.preguntasAbiertas.length > 0 ? `
+                <div style="background: rgba(255,193,7,0.2); border-left: 4px solid #fbbf24; padding: 1rem; border-radius: 8px; margin-bottom: 1rem;">
+                    <p style="margin: 0; color: #fef3c7;">
+                        <i class="fas fa-info-circle" style="margin-right: 0.5rem;"></i>
+                        Hay ${revisionCalificacion.preguntasAbiertas.length} pregunta(s) abierta(s) pendiente(s) de calificación manual
+                    </p>
+                </div>
+            ` : ''}
+
+            <div style="text-align: center; margin-top: 1.5rem;">
+                <button onclick="window.location.href='estudiante.html'" 
+                    style="background: #10b981; color: white; border: none; padding: 1rem 2rem; border-radius: 12px; font-size: 1rem; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 0.75rem; transition: all 0.3s;">
+                    <i class="fas fa-arrow-left"></i> Volver al Portal
+                </button>
+            </div>
+        `;
+        
+        container.appendChild(calificacionSection);
+    }
 }
+
+// ===== Handlers para tipos de pregunta =====
+window.selectVF = function(questionIndex, value) {
+    answers[questionIndex] = value;
+    renderQuestions();
+    renderQuestionNav();
+    updateNavigation();
+};
+
+window.updateBlank = function(questionIndex, blankIndex, value) {
+    if (!Array.isArray(answers[questionIndex])) {
+        const numBlanks = (currentQuiz.preguntas[questionIndex].texto || '').split('[BLANK]').length - 1;
+        answers[questionIndex] = new Array(numBlanks).fill('');
+    }
+    answers[questionIndex][blankIndex] = value;
+    renderQuestionNav();
+    updateNavigation();
+};
+
+if (!window._relacionarSelectedLeft) window._relacionarSelectedLeft = {};
+window.selectRelLeft = function(questionIndex, leftIndex) {
+    if (!window._relacionarSelectedLeft) window._relacionarSelectedLeft = {};
+    window._relacionarSelectedLeft[questionIndex] = leftIndex;
+    renderQuestions();
+    renderQuestionNav();
+};
+window.selectRelRight = function(questionIndex, rightIndex) {
+    if (!window._relacionarSelectedLeft) window._relacionarSelectedLeft = {};
+    const leftIndex = window._relacionarSelectedLeft[questionIndex];
+    if (leftIndex === undefined) return;
+    if (!answers[questionIndex]) answers[questionIndex] = {};
+    answers[questionIndex][leftIndex] = rightIndex;
+    delete window._relacionarSelectedLeft[questionIndex];
+    renderQuestions();
+    renderQuestionNav();
+    updateNavigation();
+};
+window.resetRelaciones = function(questionIndex) {
+    answers[questionIndex] = {};
+    if (window._relacionarSelectedLeft) delete window._relacionarSelectedLeft[questionIndex];
+    if (window._relacionarDerechas) delete window._relacionarDerechas[questionIndex];
+    renderQuestions();
+    renderQuestionNav();
+    updateNavigation();
+};
+
+if (!window._clasificarSelectedItem) window._clasificarSelectedItem = {};
+window.selectClasificarItem = function(questionIndex, elIndex) {
+    if (!window._clasificarSelectedItem) window._clasificarSelectedItem = {};
+    window._clasificarSelectedItem[questionIndex] = elIndex;
+    // Highlight selected item
+    document.querySelectorAll(`#question-${questionIndex} .clasificar-item`).forEach((el,i) => {
+        el.style.boxShadow = (i === elIndex && !el.classList.contains('placed')) ? '0 0 0 3px #667eea' : '';
+    });
+};
+window.assignToCategory = function(questionIndex, catIndex) {
+    if (!window._clasificarSelectedItem) return;
+    const elIndex = window._clasificarSelectedItem[questionIndex];
+    if (elIndex === undefined) return;
+    if (!answers[questionIndex]) answers[questionIndex] = {};
+    answers[questionIndex][elIndex] = catIndex;
+    delete window._clasificarSelectedItem[questionIndex];
+    renderQuestions();
+    renderQuestionNav();
+    updateNavigation();
+};
+window.removeFromCategory = function(event, questionIndex, elIndex) {
+    event.stopPropagation();
+    if (answers[questionIndex]) delete answers[questionIndex][elIndex];
+    renderQuestions();
+    renderQuestionNav();
+    updateNavigation();
+};
+
+window.moveOrdenar = function(questionIndex, itemIndex, direction) {
+    if (!answers[questionIndex]) answers[questionIndex] = [...(currentQuiz.preguntas[questionIndex].items || [])];
+    const arr = answers[questionIndex];
+    const newIndex = itemIndex + direction;
+    if (newIndex < 0 || newIndex >= arr.length) return;
+    [arr[itemIndex], arr[newIndex]] = [arr[newIndex], arr[itemIndex]];
+    renderQuestions();
+    renderQuestionNav();
+    updateNavigation();
+};
+
+window.ordenarDragStart = function(event, questionIndex, itemIndex) {
+    event.dataTransfer.setData('text/plain', JSON.stringify({questionIndex, itemIndex}));
+};
+window.ordenarDragOver = function(event) { event.preventDefault(); };
+window.ordenarDrop = function(event, questionIndex, targetIndex) {
+    event.preventDefault();
+    const data = JSON.parse(event.dataTransfer.getData('text/plain'));
+    if (data.questionIndex !== questionIndex) return;
+    if (!answers[questionIndex]) answers[questionIndex] = [...(currentQuiz.preguntas[questionIndex].items || [])];
+    const arr = answers[questionIndex];
+    const [moved] = arr.splice(data.itemIndex, 1);
+    arr.splice(targetIndex, 0, moved);
+    renderQuestions();
+    renderQuestionNav();
+    updateNavigation();
+};
 
 function renderQuestionNav() {
     const nav = document.getElementById('questionNav');
@@ -1325,7 +1955,8 @@ function renderQuestionNav() {
 
     currentQuiz.preguntas.forEach((_, index) => {
         const dot = document.createElement('div');
-        dot.className = `question-dot ${index === currentQuestionIndex ? 'active' : ''} ${answers[index] !== null ? 'answered' : ''}`;
+        const isAns = answers[index] !== null && answers[index] !== undefined;
+        dot.className = `question-dot ${index === currentQuestionIndex ? 'active' : ''} ${isAns ? 'answered' : ''}`;
         dot.textContent = index + 1;
         dot.onclick = () => goToQuestion(index);
         nav.appendChild(dot);
@@ -1424,7 +2055,17 @@ function updateProgress() {
 
 window.submitQuiz = async function() {
     // Verificar que todas las preguntas estén respondidas
-    const unanswered = answers.findIndex(answer => answer === null);
+    function isAnswered(answer, tipo) {
+        if (answer === null || answer === undefined) return false;
+        if ((tipo==='multiple'||tipo==='quiz'||tipo==='verdadero_falso') && answer === null) return false;
+        if (tipo==='completar') return Array.isArray(answer) && answer.some(v => v && v.trim());
+        if (tipo==='relacionar') return typeof answer==='object' && Object.keys(answer).length > 0;
+        if (tipo==='clasificar') return typeof answer==='object' && Object.keys(answer).length > 0;
+        if (tipo==='ordenar') return Array.isArray(answer) && answer.length > 0;
+        if (tipo==='escritura_libre'||tipo==='open') return typeof answer==='string' && answer.trim().length > 0;
+        return answer !== null;
+    }
+    const unanswered = currentQuiz.preguntas.findIndex((p, i) => !isAnswered(answers[i], p.tipo||'multiple'));
     if (unanswered !== -1) {
         alert(`Por favor responde la pregunta ${unanswered + 1} antes de enviar.`);
         goToQuestion(unanswered);
@@ -1467,7 +2108,21 @@ window.submitQuiz = async function() {
             console.log('Reintento marcado como usado al enviar cuestionario');
         }
 
-        // Preparar datos para enviar
+        // Preparar datos para enviar - Serializar respuestas complejas para Firestore
+        const respuestasSerializadas = answers.map((resp, index) => {
+            const tipo = currentQuiz.preguntas[index]?.tipo || 'multiple';
+            
+            if (tipo === 'completar' && Array.isArray(resp)) {
+                return { tipo: 'completar', valor: resp };
+            } else if (tipo === 'ordenar' && Array.isArray(resp)) {
+                return { tipo: 'ordenar', valor: resp };
+            } else if ((tipo === 'relacionar' || tipo === 'clasificar') && typeof resp === 'object' && resp !== null) {
+                return { tipo: tipo, valor: resp };
+            } else {
+                return resp;
+            }
+        });
+
         const respuestasData = {
             estudianteId: currentUser.email,
             estudianteNombre: currentUser.name || currentUser.nombre || currentUser.email,
@@ -1476,59 +2131,113 @@ window.submitQuiz = async function() {
             horario: currentUser.horario || '',
             programa: currentUser.programa || '',
             cuestionarioId: currentQuiz.id,
-            respuestas: answers,
+            respuestas: respuestasSerializadas,
             fechaEnvio: new Date(),
             tiempoUsado: currentQuiz.tiempoLimite ? (currentQuiz.tiempoLimite * 60 - timeLeft) : null,
-            // Agregar información completa del cuestionario para referencia
             cuestionarioInfo: {
                 titulo: currentQuiz.titulo || 'Sin título',
-                descripcion: currentQuiz.descripcion || 'Sin descripción',
-                programa: currentQuiz.programa || 'Sin programa',
+                descripcion: currentQuiz.descripcion || '',
+                programa: currentQuiz.programa || '',
                 totalPreguntas: currentQuiz.preguntas.length,
                 tiempoLimite: currentQuiz.tiempoLimite || 0,
-                numeroIntentos: currentQuiz.intentosMaximos || currentQuiz.numeroIntentos || currentQuiz.intentos || 1
-            },
-            // Guardar las preguntas y respuestas detalladas
-            preguntasDetalladas: currentQuiz.preguntas.map((pregunta, index) => ({
-                pregunta: pregunta.pregunta || pregunta.texto || `Pregunta ${index + 1}`,
-                opciones: pregunta.opciones || [],
-                respuestaCorrecta: pregunta.correcta !== undefined ? pregunta.correcta : pregunta.respuesta,
-                respuestaEstudiante: answers[index],
-                tipo: pregunta.tipo || 'multiple',
-                correcta: pregunta.tipo === 'multiple' ? 
-                    (answers[index] === (pregunta.correcta !== undefined ? pregunta.correcta : pregunta.respuesta)) : 
-                    null
-            }))
+                numeroIntentos: currentQuiz.intentosMaximos || 1
+            }
         };
 
-        // Calcular calificación automática
+        // Calcular calificación automática para todos los tipos
         let correctas = 0;
-        let totalMultiples = 0;
         let preguntasAbiertas = [];
+        let preguntasDetalladas = [];
         const puntosPorPregunta = 100 / currentQuiz.preguntas.length;
 
         currentQuiz.preguntas.forEach((pregunta, index) => {
-            if (pregunta.tipo === 'multiple') {
-                totalMultiples++;
-                if (answers[index] === (pregunta.correcta !== undefined ? pregunta.correcta : pregunta.respuesta)) {
-                    correctas++;
-                }
-            } else if (pregunta.tipo === 'open') {
+            const tipo = pregunta.tipo || 'multiple';
+            const resp = answers[index];
+            let esCorrecta = false;
+            let detalles = {
+                indice: index,
+                pregunta: pregunta.pregunta,
+                tipo: tipo,
+                respuestaEstudiante: resp,
+                correcta: false,
+                explicacion: pregunta.explicacion || ''
+            };
+
+            if (tipo === 'multiple' || tipo === 'quiz') {
+                const corrIdx = pregunta.respuestaCorrecta !== undefined ? pregunta.respuestaCorrecta : pregunta.correcta;
+                esCorrecta = resp === corrIdx;
+                detalles.respuestaCorrecta = corrIdx;
+                detalles.opciones = pregunta.opciones;
+
+            } else if (tipo === 'verdadero_falso') {
+                esCorrecta = resp === pregunta.respuestaCorrecta;
+                detalles.respuestaCorrecta = pregunta.respuestaCorrecta;
+
+            } else if (tipo === 'completar') {
+                const esperadas = pregunta.respuestas || [];
+                const blanks = resp || [];
+                esCorrecta = esperadas.length > 0 && esperadas.every((e, i) =>
+                    (blanks[i]||'').trim().toLowerCase() === e.trim().toLowerCase()
+                );
+                detalles.respuestasCorrectas = esperadas;
+
+            } else if (tipo === 'relacionar') {
+                const pares = pregunta.pares || [];
+                const derechas = window._relacionarDerechas?.[index] || pares.map(p => p.derecha);
+                const matched = resp || {};
+                esCorrecta = pares.length > 0;
+                pares.forEach((par, li) => {
+                    const rightIdx = matched[li];
+                    if (rightIdx === undefined || derechas[rightIdx] !== par.derecha) esCorrecta = false;
+                });
+                detalles.pares = pares;
+
+            } else if (tipo === 'clasificar') {
+                const elementos = pregunta.elementos || [];
+                const categorias = pregunta.categorias || [];
+                const placed = resp || {};
+                esCorrecta = elementos.length > 0;
+                elementos.forEach((el, ei) => {
+                    const catIdx = placed[ei];
+                    if (catIdx === undefined || categorias[catIdx] !== el.categoria) esCorrecta = false;
+                });
+                detalles.elementos = elementos;
+                detalles.categorias = categorias;
+
+            } else if (tipo === 'ordenar') {
+                const itemsCorrectos = pregunta.itemsCorrectos || pregunta.items || [];
+                const respOrden = resp || [];
+                esCorrecta = itemsCorrectos.length > 0 && itemsCorrectos.every((item, i) => item === respOrden[i]);
+                detalles.itemsCorrectos = itemsCorrectos;
+
+            } else { // escritura_libre / open
                 preguntasAbiertas.push({
                     indice: index,
-                    texto: pregunta.pregunta || pregunta.texto,
-                    respuestaEstudiante: answers[index]
+                    texto: pregunta.pregunta,
+                    respuestaEstudiante: resp
                 });
+            }
+
+            detalles.correcta = esCorrecta;
+            preguntasDetalladas.push(detalles);
+            
+            if (esCorrecta && tipo !== 'escritura_libre' && tipo !== 'open') {
+                correctas++;
             }
         });
 
+        const totalAutoGradable = currentQuiz.preguntas.length - preguntasAbiertas.length;
+
         respuestasData.puntosPorPregunta = puntosPorPregunta;
-        respuestasData.calificacionAutomatica = correctas * puntosPorPregunta;
+        respuestasData.calificacionAutomatica = Math.round((correctas / totalAutoGradable) * 100);
         respuestasData.calificacionAbiertas = 0;
         respuestasData.preguntasAbiertas = preguntasAbiertas;
         respuestasData.calificada = preguntasAbiertas.length === 0;
         respuestasData.calificacion = respuestasData.calificada ? respuestasData.calificacionAutomatica : null;
         respuestasData.fechaCalificacion = respuestasData.calificada ? new Date() : null;
+        respuestasData.correctas = correctas;
+        respuestasData.totalAutoGradable = totalAutoGradable;
+        respuestasData.preguntasDetalladas = preguntasDetalladas;
 
         // Crear ID único basado en estudiante + cuestionario (solo se guarda el último intento)
         const docId = `${currentUser.email.replace(/[^a-zA-Z0-9]/g, '_')}_${currentQuiz.id}`;
@@ -1546,35 +2255,103 @@ window.submitQuiz = async function() {
             console.log('Primer intento del cuestionario');
         }
 
+        // Limpiar valores undefined antes de guardar en Firestore
+        function removeUndefined(obj) {
+            if (obj === null || obj === undefined) return null;
+            if (typeof obj !== 'object') return obj;
+            if (Array.isArray(obj)) {
+                return obj.map(removeUndefined).filter(v => v !== null);
+            }
+            const cleaned = {};
+            for (const key in obj) {
+                if (obj.hasOwnProperty(key)) {
+                    const value = obj[key];
+                    if (value !== undefined && value !== null) {
+                        cleaned[key] = removeUndefined(value);
+                    }
+                }
+            }
+            return cleaned;
+        }
+
+        const respuestasDataLimpia = removeUndefined(respuestasData);
+
         // Guardar/Actualizar en Firestore (siempre sobrescribe con el último intento)
-        await setDoc(docRef, respuestasData);
+        await setDoc(docRef, respuestasDataLimpia);
         console.log('Respuesta guardada exitosamente en Firebase:', docId);
 
         // Otorgar puntos por completar cuestionario
+        let puntosPorCuestionario = 25;
+        let puntosOtorgados = false;
         try {
+            console.log('Obteniendo configuración de gamificación...');
             const configSnapshot = await getDoc(doc(db, 'configuracion', 'gamificacion'));
-            const puntosPorCuestionario = configSnapshot.exists() ? configSnapshot.data().puntosCuestionario || 25 : 25;
+            if (configSnapshot.exists()) {
+                puntosPorCuestionario = configSnapshot.data().puntosCuestionario || 25;
+                console.log('Puntos por cuestionario:', puntosPorCuestionario);
+            }
             
             const userRef = doc(db, 'users', currentUser.email);
+            console.log('Iniciando transacción para usuario:', currentUser.email);
+            
             await runTransaction(db, async (transaction) => {
                 const userDoc = await transaction.get(userRef);
-                const currentPuntos = userDoc.exists() ? userDoc.data().puntos || 0 : 0;
-                transaction.set(userRef, { 
-                    ...userDoc.data(),
-                    puntos: currentPuntos + puntosPorCuestionario,
-                    email: currentUser.email,
-                    name: currentUser.nombre || currentUser.email
-                }, { merge: true });
+                const currentPuntos = userDoc.exists() ? (userDoc.data().puntos || 0) : 0;
+                
+                console.log('Puntos actuales:', currentPuntos, 'Usuario existe:', userDoc.exists());
+                
+                const nuevosPuntos = currentPuntos + puntosPorCuestionario;
+                
+                if (userDoc.exists()) {
+                    console.log('Actualizando puntos de usuario existente:', nuevosPuntos);
+                    transaction.update(userRef, { puntos: nuevosPuntos });
+                } else {
+                    console.log('Creando nuevo documento de usuario con puntos:', puntosPorCuestionario);
+                    transaction.set(userRef, {
+                        email: currentUser.email,
+                        nombre: currentUser.nombre || currentUser.name || currentUser.email,
+                        puntos: puntosPorCuestionario,
+                        fechaCreacion: new Date()
+                    });
+                }
             });
             
-            alert(`¡Respuestas enviadas exitosamente! Has ganado ${puntosPorCuestionario} puntos.`);
+            puntosOtorgados = true;
+            console.log('Puntos otorgados exitosamente');
         } catch (pointsError) {
-            console.error('Error otorgando puntos:', pointsError);
-            alert('¡Respuestas enviadas exitosamente! (Nota: Error al otorgar puntos, contacta al administrador)');
+            console.error('Error en transacción de puntos:', pointsError);
+            console.error('Stack trace:', pointsError.stack);
+            
+            // Si la transacción falló, intentar actualizar directamente
+            try {
+                console.log('Intentando actualización directa (sin transacción)...');
+                const userRef = doc(db, 'users', currentUser.email);
+                const userDoc = await getDoc(userRef);
+                
+                if (userDoc.exists()) {
+                    const currentPuntos = userDoc.data().puntos || 0;
+                    await updateDoc(userRef, { puntos: currentPuntos + puntosPorCuestionario });
+                    console.log('Puntos actualizados directamente');
+                    puntosOtorgados = true;
+                } else {
+                    await setDoc(userRef, {
+                        email: currentUser.email,
+                        nombre: currentUser.nombre || currentUser.name || currentUser.email,
+                        puntos: puntosPorCuestionario,
+                        fechaCreacion: new Date()
+                    });
+                    console.log('Documento de usuario creado directamente');
+                    puntosOtorgados = true;
+                }
+            } catch (fallbackError) {
+                console.error('Error en actualización directa:', fallbackError);
+                puntosOtorgados = false;
+            }
         }
-        
-        // Redirigir de vuelta al portal estudiante
-        window.location.href = 'estudiante.html';
+
+        // Mostrar resultado con interfaz premium
+        const calificacion = respuestasData.calificacion || respuestasData.calificacionAutomatica;
+        mostrarResultadoPremium(respuestasData, puntosPorCuestionario, puntosOtorgados);
         
     } catch (error) {
         console.error('Error submitting quiz:', error);
