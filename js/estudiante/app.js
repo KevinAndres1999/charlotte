@@ -8610,7 +8610,18 @@ function openImageModal(imageUrl, title) {
                 await runTransaction(db, async (transaction) => {
                     const userDoc = await transaction.get(userRef);
                     const currentPuntos = userDoc.exists() ? (userDoc.data().puntos || 0) : 0;
-                    transaction.update(userRef, { puntos: currentPuntos + puntos });
+                    
+                    if (userDoc.exists()) {
+                        transaction.update(userRef, { puntos: currentPuntos + puntos });
+                    } else {
+                        transaction.set(userRef, {
+                            email: currentUser.email,
+                            name: currentUser.name || currentUser.email,
+                            programa: currentUser.programa || 'Sin programa',
+                            puntos: puntos,
+                            fechaCreacion: new Date()
+                        });
+                    }
                 });
                 
                 localStorage.setItem(key, 'true');
@@ -8622,65 +8633,82 @@ function openImageModal(imageUrl, title) {
         
         async function loadGamificacionStats() {
             try {
-                
                 const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
                 if (!currentUser || !currentUser.id) {
                     return;
                 }
 
-                // Verificar que Firebase esté disponible
                 if (!db) {
                     throw new Error('Firebase db not initialized');
                 }
 
-                // Cargar datos del usuario con timeout
-                const userDocPromise = getDoc(doc(db, 'users', currentUser.id));
-                const timeoutPromise = new Promise((_, reject) => 
-                    setTimeout(() => reject(new Error('Timeout al cargar datos del usuario')), 10000)
-                );
+                const userRef = doc(db, 'users', currentUser.id);
+                const userDoc = await getDoc(userRef);
                 
-                const userDoc = await Promise.race([userDocPromise, timeoutPromise]);
-                
-                // Verificar que el documento existe
                 if (!userDoc.exists()) {
-                    console.error('User document not found. Checking if user exists in users collection...');
-                    
-                    // Intentar buscar por email como fallback
+                    // Intentar buscar por email como fallback para migrar datos
                     const q = query(collection(db, 'users'), where('email', '==', currentUser.email));
                     const querySnapshot = await getDocs(q);
                     
                     if (!querySnapshot.empty) {
-                        throw new Error('Usuario encontrado por email pero no por ID. ID guardado: ' + currentUser.id);
+                        const userDocByEmail = querySnapshot.docs[0];
+                        const userData = userDocByEmail.data();
+                        
+                        // Crear documento con ID correcto y migrar puntos
+                        await setDoc(userRef, {
+                            email: currentUser.email,
+                            name: userData.name || currentUser.name,
+                            programa: userData.programa || currentUser.programa,
+                            puntos: userData.puntos || 0,
+                            fechaCreacion: new Date()
+                        });
+                        console.log('✅ Usuario migrado de email a ID:', currentUser.id);
                     } else {
-                        console.error('User not found in users collection at all');
-                        throw new Error('Usuario no encontrado en la colección users. Email: ' + currentUser.email);
+                        // Crear documento de usuario nuevo
+                        await setDoc(userRef, {
+                            email: currentUser.email,
+                            name: currentUser.name || currentUser.email,
+                            programa: currentUser.programa || 'Sin programa',
+                            puntos: 0,
+                            fechaCreacion: new Date()
+                        });
+                        console.log('✅ Documento de usuario creado:', currentUser.id);
                     }
                 }
                 
-                const userData = userDoc.data() || {};
-                
+                const userData = (await getDoc(userRef)).data() || {};
                 const misPuntos = userData.puntos || 0;
                 
                 // Actualizar nombre y programa del jugador
-                document.getElementById('playerName').textContent = userData.name || currentUser.email;
-                document.getElementById('playerProgram').textContent = userData.programa || 'Sin programa';
-                document.getElementById('playerHorario').textContent = userData.horario || 'Sin horario';
+                const playerNameEl = document.getElementById('playerName');
+                const playerProgramEl = document.getElementById('playerProgram');
+                const playerHorarioEl = document.getElementById('playerHorario');
+                const playerLevelEl = document.getElementById('playerLevel');
+                const levelProgressEl = document.getElementById('levelProgress');
+                const progressBarFillEl = document.getElementById('progressBarFill');
+                const progressBarTextEl = document.getElementById('progressBarText');
+                const misPuntosEl = document.getElementById('misPuntos');
+                const miRankingEl = document.getElementById('miRanking');
+                const cuestionariosCompletadosEl = document.getElementById('cuestionariosCompletados');
+                
+                if (playerNameEl) playerNameEl.textContent = userData.name || currentUser.email;
+                if (playerProgramEl) playerProgramEl.textContent = userData.programa || 'Sin programa';
+                if (playerHorarioEl) playerHorarioEl.textContent = userData.horario || 'Sin horario';
                 
                 // Calcular nivel y experiencia
                 const { level, currentXP, xpForNextLevel, progress } = calculateLevel(misPuntos);
-                document.getElementById('playerLevel').textContent = level;
-                document.getElementById('levelProgress').textContent = `${currentXP}/${xpForNextLevel} XP`;
-                document.getElementById('progressBarFill').style.width = `${progress}%`;
-                document.getElementById('progressBarText').textContent = `${progress}%`;
+                if (playerLevelEl) playerLevelEl.textContent = level;
+                if (levelProgressEl) levelProgressEl.textContent = `${currentXP}/${xpForNextLevel} XP`;
+                if (progressBarFillEl) progressBarFillEl.style.width = `${progress}%`;
+                if (progressBarTextEl) progressBarTextEl.textContent = `${progress}%`;
                 
                 // Actualizar puntos
-                document.getElementById('misPuntos').textContent = misPuntos.toLocaleString();
+                if (misPuntosEl) misPuntosEl.textContent = misPuntos.toLocaleString();
 
                 // Contar cuestionarios completados
                 const resultadosQuery = query(collection(db, 'respuestasCuestionarios'), where('estudianteId', '==', currentUser.email));
                 const resultadosSnapshot = await getDocs(resultadosQuery);
-                
-                document.getElementById('cuestionariosCompletados').textContent = resultadosSnapshot.size;
+                if (cuestionariosCompletadosEl) cuestionariosCompletadosEl.textContent = resultadosSnapshot.size;
 
                 // Calcular ranking
                 const allUsersSnapshot = await getDocs(collection(db, 'users'));
@@ -8690,7 +8718,7 @@ function openImageModal(imageUrl, title) {
                     .sort((a, b) => (b.puntos || 0) - (a.puntos || 0));
                 
                 const miRanking = usersWithPoints.findIndex(u => u.id === currentUser.id) + 1;
-                document.getElementById('miRanking').textContent = miRanking > 0 ? `#${miRanking}` : '-';
+                if (miRankingEl) miRankingEl.textContent = miRanking > 0 ? `#${miRanking}` : '-';
 
                 // Cargar leaderboard personal (top 10)
                 loadLeaderboardPersonal();
@@ -8700,26 +8728,12 @@ function openImageModal(imageUrl, title) {
                 
             } catch (error) {
                 console.error('Error loading gamification stats:', error);
-                console.error('Error details:', {
-                    message: error.message,
-                    code: error.code,
-                    stack: error.stack
-                });
+                showToast('Error al cargar gamificación. Reintentando...', 'error');
                 
-                // Mostrar mensaje de error al usuario
-                const gamificationSection = document.querySelector('.content-card');
-                if (gamificationSection) {
-                    gamificationSection.innerHTML = `
-                        <div style="text-align: center; padding: 2rem; color: #ef4444;">
-                            <i class="fas fa-exclamation-triangle" style="font-size: 2rem; margin-bottom: 1rem;"></i>
-                            <p><strong>Error al cargar estadísticas de gamificación</strong></p>
-                            <p style="font-size: 0.9em; margin-top: 0.5rem;">${error.message}</p>
-                            <button onclick="loadGamificacionStats()" style="margin-top: 1rem; padding: 0.5rem 1rem; background: #3b82f6; color: white; border: none; border-radius: 4px; cursor: pointer;">
-                                Reintentar
-                            </button>
-                        </div>
-                    `;
-                }
+                // Reintentar después de 3 segundos
+                setTimeout(() => {
+                    loadGamificacionStats();
+                }, 3000);
             }
         }
 
