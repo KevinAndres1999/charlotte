@@ -906,6 +906,7 @@ function showSectionV2(sectionId, noPush = false) {
 }
 
 window.showSection = showSectionV2;
+window.showSectionV2 = showSectionV2;
 
 function toggleMenu() {
     const sidebar = document.getElementById('sidebar');
