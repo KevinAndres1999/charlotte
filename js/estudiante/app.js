@@ -1,5 +1,5 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-app.js';
-import { getFirestore, collection, query, where, orderBy, limit, getDocs, doc, getDoc, updateDoc, addDoc, setDoc, deleteDoc, onSnapshot } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-firestore.js';
+import { getFirestore, collection, query, where, orderBy, limit, getDocs, doc, getDoc, updateDoc, addDoc, setDoc, deleteDoc, onSnapshot, runTransaction } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-firestore.js';
 import { getAuth } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-auth.js';
 import { init as initForos } from './modules/foros-module.js';
 import { init as initProyecto } from './modules/proyecto-module.js';
@@ -3620,6 +3620,11 @@ function toggleActividadCompleted(actividadId) {
     
     // Actualizar dashboard
     updateDashboard();
+    
+    // Otorgar puntos por completar actividad
+    if (actividad.isCompleted) {
+        otorgarPuntos('actividad', actividadId);
+    }
 }
 
 // =================== EVALUACIONES ===================
@@ -4108,6 +4113,11 @@ function toggleClaseCompletedFromViewer(id) {
 
     // Actualizar dashboard
     updateDashboard();
+    
+    // Otorgar puntos por completar clase
+    if (newCompleted) {
+        otorgarPuntos('clase', id);
+    }
 
     // Mostrar feedback
     showToast(newCompleted ? '¡Clase completada!' : 'Marcada como en progreso', 'success');
@@ -6534,6 +6544,7 @@ async function loadVideoDetail(id) {
                     localStorage.setItem(`video-${id}-progress`, '100');
                     console.log('✅ Video completado');
                     updateVideosStats();
+                    otorgarPuntos('video', id);
                 });
                 
                 videoElement.addEventListener('error', (e) => {
@@ -8571,6 +8582,44 @@ function openImageModal(imageUrl, title) {
             return streak;
         }
         
+        async function otorgarPuntos(tipo, id) {
+            try {
+                const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
+                if (!currentUser || !currentUser.id) return;
+                
+                // Verificar si ya otorgó puntos por este item
+                const key = `puntos_otorgados_${tipo}_${id}`;
+                if (localStorage.getItem(key) === 'true') return;
+                
+                const configSnapshot = await getDoc(doc(db, 'configuracion', 'gamificacion'));
+                let puntos = 0;
+                const config = configSnapshot.exists() ? configSnapshot.data() : {};
+                
+                switch (tipo) {
+                    case 'clase': puntos = config.puntosClase || 2; break;
+                    case 'video': puntos = config.puntosVideo || 3; break;
+                    case 'actividad': puntos = config.puntosActividad || 5; break;
+                    case 'cuestionario': puntos = config.puntosCuestionario || 25; break;
+                    case 'evaluacion': puntos = config.puntosEvaluacion || 50; break;
+                    default: return;
+                }
+                
+                if (puntos <= 0) return;
+                
+                const userRef = doc(db, 'users', currentUser.id);
+                await runTransaction(db, async (transaction) => {
+                    const userDoc = await transaction.get(userRef);
+                    const currentPuntos = userDoc.exists() ? (userDoc.data().puntos || 0) : 0;
+                    transaction.update(userRef, { puntos: currentPuntos + puntos });
+                });
+                
+                localStorage.setItem(key, 'true');
+                console.log(`✅ Otorgados ${puntos} puntos por ${tipo}: ${id}`);
+            } catch (error) {
+                console.error('Error otorgando puntos:', error);
+            }
+        }
+        
         async function loadGamificacionStats() {
             try {
                 
@@ -8794,6 +8843,38 @@ function openImageModal(imageUrl, title) {
                 const resultadosSnapshot = await getDocs(resultadosQuery);
                 const cuestionariosCompletados = resultadosSnapshot.size;
                 
+                // Contar evaluaciones completadas
+                const evaluacionesQuery = query(collection(db, 'respuestasEvaluaciones'), where('estudianteId', '==', currentUser.email));
+                const evaluacionesSnapshot = await getDocs(evaluacionesQuery);
+                const evaluacionesCompletadas = evaluacionesSnapshot.size;
+                
+                // Contar clases completadas desde localStorage
+                let clasesCompletadas = 0;
+                for (let i = 0; i < localStorage.length; i++) {
+                    const key = localStorage.key(i);
+                    if (key && key.startsWith('clase-') && key.endsWith('-completed') && localStorage.getItem(key) === 'true') {
+                        clasesCompletadas++;
+                    }
+                }
+                
+                // Contar videos vistos desde localStorage
+                let videosVistos = 0;
+                for (let i = 0; i < localStorage.length; i++) {
+                    const key = localStorage.key(i);
+                    if (key && key.startsWith('video-') && key.endsWith('-watched') && localStorage.getItem(key) === 'true') {
+                        videosVistos++;
+                    }
+                }
+                
+                // Contar actividades completadas desde localStorage
+                let actividadesCompletadas = 0;
+                for (let i = 0; i < localStorage.length; i++) {
+                    const key = localStorage.key(i);
+                    if (key && key.startsWith('actividad-') && key.endsWith('-completed') && localStorage.getItem(key) === 'true') {
+                        actividadesCompletadas++;
+                    }
+                }
+                
                 // Obtener puntos del usuario
                 const userDoc = await getDoc(doc(db, 'users', currentUser.id));
                 const puntos = userDoc.data()?.puntos || 0;
@@ -8851,6 +8932,86 @@ function openImageModal(imageUrl, title) {
                         gradient: 'linear-gradient(135deg, #8b5cf6, #6366f1)',
                         unlocked: cuestionariosCompletados >= 20,
                         requirement: 'Completa 20 cuestionarios'
+                    },
+                    {
+                        id: 'first_class',
+                        titulo: '📖 Primera Clase',
+                        descripcion: 'Completaste tu primera clase',
+                        icono: 'fas fa-book',
+                        color: '#3b82f6',
+                        gradient: 'linear-gradient(135deg, #3b82f6, #1e40af)',
+                        unlocked: clasesCompletadas >= 1,
+                        requirement: 'Completa 1 clase'
+                    },
+                    {
+                        id: 'class_enthusiast',
+                        titulo: '🎓 Entusiasta de Clases',
+                        descripcion: 'Completaste 5 clases',
+                        icono: 'fas fa-book-open',
+                        color: '#10b981',
+                        gradient: 'linear-gradient(135deg, #10b981, #059669)',
+                        unlocked: clasesCompletadas >= 5,
+                        requirement: 'Completa 5 clases'
+                    },
+                    {
+                        id: 'first_video',
+                        titulo: '🎬 Primer Video',
+                        descripcion: 'Viste tu primer video',
+                        icono: 'fas fa-play-circle',
+                        color: '#f59e0b',
+                        gradient: 'linear-gradient(135deg, #f59e0b, #d97706)',
+                        unlocked: videosVistos >= 1,
+                        requirement: 'Ve 1 video'
+                    },
+                    {
+                        id: 'video_master',
+                        titulo: '📺 Cinéfilo',
+                        descripcion: 'Viste 10 videos',
+                        icono: 'fas fa-video',
+                        color: '#ec4899',
+                        gradient: 'linear-gradient(135deg, #ec4899, #db2777)',
+                        unlocked: videosVistos >= 10,
+                        requirement: 'Ve 10 videos'
+                    },
+                    {
+                        id: 'first_activity',
+                        titulo: '✏️ Primera Actividad',
+                        descripcion: 'Completaste tu primera actividad',
+                        icono: 'fas fa-pencil-alt',
+                        color: '#8b5cf6',
+                        gradient: 'linear-gradient(135deg, #8b5cf6, #6366f1)',
+                        unlocked: actividadesCompletadas >= 1,
+                        requirement: 'Completa 1 actividad'
+                    },
+                    {
+                        id: 'activity_expert',
+                        titulo: '📝 Experto en Actividades',
+                        descripcion: 'Completaste 5 actividades',
+                        icono: 'fas fa-tasks',
+                        color: '#06b6d4',
+                        gradient: 'linear-gradient(135deg, #06b6d4, #0891b2)',
+                        unlocked: actividadesCompletadas >= 5,
+                        requirement: 'Completa 5 actividades'
+                    },
+                    {
+                        id: 'first_evaluation',
+                        titulo: '📋 Primera Evaluación',
+                        descripcion: 'Completaste tu primera evaluación',
+                        icono: 'fas fa-clipboard-check',
+                        color: '#ef4444',
+                        gradient: 'linear-gradient(135deg, #ef4444, #dc2626)',
+                        unlocked: evaluacionesCompletadas >= 1,
+                        requirement: 'Completa 1 evaluación'
+                    },
+                    {
+                        id: 'evaluation_master',
+                        titulo: '🏆 Maestro en Evaluaciones',
+                        descripcion: 'Completaste 3 evaluaciones',
+                        icono: 'fas fa-award',
+                        color: '#f97316',
+                        gradient: 'linear-gradient(135deg, #f97316, #ea580c)',
+                        unlocked: evaluacionesCompletadas >= 3,
+                        requirement: 'Completa 3 evaluaciones'
                     },
                     {
                         id: 'centurion',
