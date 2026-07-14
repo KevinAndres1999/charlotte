@@ -924,7 +924,6 @@ async function loadAsistencias() {
         const q = query(
             collection(db, 'asistencias'),
             where('estudianteEmail', '==', currentUser.email),
-            orderBy('fecha', 'desc'),
             limit(50)
         );
         const snap = await getDocs(q);
@@ -938,7 +937,12 @@ async function loadAsistencias() {
             return;
         }
 
-        const asistencias = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        const asistencias = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+            .sort((a, b) => {
+                const dateA = new Date(a.fecha?.seconds || a.fecha || 0);
+                const dateB = new Date(b.fecha?.seconds || b.fecha || 0);
+                return dateB - dateA;
+            });
         const presentes = asistencias.filter(a => a.estado === 'presente').length;
         const ausentes = asistencias.filter(a => a.estado === 'ausente').length;
         const justificadas = asistencias.filter(a => a.estado === 'justificada').length;
@@ -995,7 +999,6 @@ async function loadPagos() {
         const pagosSnap = await getDocs(query(
             collection(db, 'pagos'),
             where('estudianteId', '==', currentUser.id),
-            orderBy('fecha', 'desc'),
             limit(20)
         ));
 
@@ -1004,8 +1007,15 @@ async function loadPagos() {
             return;
         }
 
-        tbody.innerHTML = pagosSnap.docs.map(d => {
-            const pago = d.data();
+        const pagos = pagosSnap.docs.map(d => ({ id: d.id, ...d.data() }))
+            .sort((a, b) => {
+                const dateA = new Date(a.fecha?.seconds || a.fecha || 0);
+                const dateB = new Date(b.fecha?.seconds || b.fecha || 0);
+                return dateB - dateA;
+            });
+
+        tbody.innerHTML = pagos.map(d => {
+            const pago = d;
             return `
                 <tr>
                     <td style="padding: 1rem;">${pago.fecha ? new Date(pago.fecha.seconds || pago.fecha).toLocaleDateString('es-ES') : 'N/A'}</td>
