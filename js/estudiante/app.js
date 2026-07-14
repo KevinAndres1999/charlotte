@@ -8643,7 +8643,7 @@ function openImageModal(imageUrl, title) {
                 }
 
                 const userRef = doc(db, 'users', currentUser.id);
-                const userDoc = await getDoc(userRef);
+                let userDoc = await getDoc(userRef);
                 
                 if (!userDoc.exists()) {
                     // Intentar buscar por email como fallback para migrar datos
@@ -8674,9 +8674,27 @@ function openImageModal(imageUrl, title) {
                         });
                         console.log('✅ Documento de usuario creado:', currentUser.id);
                     }
+                    
+                    userDoc = await getDoc(userRef);
+                } else {
+                    // El documento existe, pero verificar si hay otro documento por email con puntos
+                    const q = query(collection(db, 'users'), where('email', '==', currentUser.email));
+                    const querySnapshot = await getDocs(q);
+                    const emailDoc = querySnapshot.docs.find(d => d.id !== currentUser.id);
+                    
+                    if (emailDoc) {
+                        const puntosEnEmailDoc = emailDoc.data().puntos || 0;
+                        const puntosEnIdDoc = userDoc.data().puntos || 0;
+                        
+                        if (puntosEnEmailDoc > 0 && puntosEnEmailDoc !== puntosEnIdDoc) {
+                            console.log(`🔄 Migrando puntos: emailDoc=${puntosEnEmailDoc}, idDoc=${puntosEnIdDoc}`);
+                            await updateDoc(userRef, { puntos: puntosEnEmailDoc });
+                            console.log('✅ Puntos migrados al documento correcto');
+                        }
+                    }
                 }
                 
-                const userData = (await getDoc(userRef)).data() || {};
+                const userData = userDoc.data() || {};
                 const misPuntos = userData.puntos || 0;
                 
                 // Actualizar nombre y programa del jugador
@@ -8740,11 +8758,20 @@ function openImageModal(imageUrl, title) {
         async function loadLeaderboardPersonal() {
             try {
                 const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
-                // Fetch all users and sort client-side to avoid index requirement
                 const allUsersSnapshot = await getDocs(collection(db, 'users'));
-                const allUsers = allUsersSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                const usersByEmail = {};
                 
-                // Sort by puntos desc and take top 10
+                allUsersSnapshot.docs.forEach(d => {
+                    const data = d.data();
+                    const email = data.email;
+                    if (!email) return;
+                    
+                    if (!usersByEmail[email] || (data.puntos || 0) > (usersByEmail[email].puntos || 0)) {
+                        usersByEmail[email] = { id: d.id, ...data };
+                    }
+                });
+                
+                const allUsers = Object.values(usersByEmail);
                 const topUsers = allUsers
                     .filter(user => (user.puntos || 0) > 0)
                     .sort((a, b) => (b.puntos || 0) - (a.puntos || 0))
