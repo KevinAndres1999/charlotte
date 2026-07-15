@@ -3407,8 +3407,8 @@ function renderActividades() {
     container.className = `clases-container ${currentActividadesViewMode}-view`;
 
     container.innerHTML = actividadesToShow.map(actividad => {
-        const fecha = actividad.fechaRegistro ? new Date(actividad.fechaRegistro).toLocaleDateString('es-ES') : 'Sin fecha';
-        const isNew = actividad.fechaRegistro && (new Date() - new Date(actividad.fechaRegistro)) < (7 * 24 * 60 * 60 * 1000); // 7 días
+        const fecha = actividad.fechaRegistro ? new Date(actividad.fechaRegistro).toLocaleDateString('es-ES') : (actividad.fechaCreacion ? new Date(actividad.fechaCreacion).toLocaleDateString('es-ES') : 'Sin fecha');
+        const isNew = (actividad.fechaRegistro || actividad.fechaCreacion) && (new Date() - new Date(actividad.fechaRegistro || actividad.fechaCreacion)) < (7 * 24 * 60 * 60 * 1000);
         const dificultadClass = actividad.dificultad === 'principiante' ? 'success' : actividad.dificultad === 'avanzado' ? 'danger' : 'warning';
         const dificultadIcon = actividad.dificultad === 'principiante' ? 'fa-seedling' : actividad.dificultad === 'avanzado' ? 'fa-fire' : 'fa-balance-scale';
         const tiempoText = actividad.tiempoEstimado ? `${actividad.tiempoEstimado} min` : 'Sin especificar';
