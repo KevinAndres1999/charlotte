@@ -15542,12 +15542,12 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                         continue;
                     }
 
-                    const promptClase = 'Eres un experto pedagogo. Analiza el siguiente contenido de una clase y genera preguntas de cuestionario interactivo para evaluar el aprendizaje del estudiante.\n\nINFORMACIÓN DE LA CLASE:\n- Título: ' + title + '\n\nCONTENIDO DE LA CLASE:\n' + contenidoLimpio.substring(0, 6000) + '\n\nGENERA un cuestionario con EXACTAMENTE ' + numPreguntasParaEstaClase + ' preguntas en formato JSON (array de objetos). Cada pregunta debe tener: tipo, pregunta, y los campos correspondientes según el tipo.\n\nREGLAS IMPORTANTES:\n1. Genera EXACTAMENTE ' + numPreguntasParaEstaClase + ' preguntas\n2. Usa al menos 3 tipos diferentes\n3. Para quiz: respuestaCorrecta es el índice (0-3), genera exactamente 4 opciones\n4. Para verdadero_falso: respuestaCorrecta es true o false\n5. Para ordenar: items es array desordenado, ordenCorrecto son índices en orden correcto\n6. Para completar: [BLANK] marca cada espacio, respuestas es array en orden. MINIMO 2 ESPACIOS EN BLANCO [BLANK]\n7. Para relacionar: genera 2-4 pares únicos\n8. Para clasificar: 2-3 categorías con 2+ elementos cada una\n9. Para escritura_libre: rúbrica clara con porcentajes que sumen 100%\n10. Cada pregunta DEBE tener explicacion detallada\n11. Basa todas las preguntas en el contenido proporcionado\n12. Responde ÚNICAMENTE con JSON válido en un array, sin texto antes ni después';
+                    const promptClase = 'Eres un experto pedagogo. Crea EXACTAMENTE ' + numPreguntasParaEstaClase + ' preguntas de cuestionario basadas en el siguiente contenido.\n\nCONTENIDO:\n' + contenidoLimpio.substring(0, 6000) + '\n\nFORMATO JSON:\n[\n  {"tipo":"quiz","pregunta":"...","opciones":["A","B","C","D"],"respuestaCorrecta":0,"explicacion":"..."},\n  {"tipo":"verdadero_falso","pregunta":"...","respuestaCorrecta":true,"explicacion":"..."},\n  {"tipo":"completar","pregunta":"...","texto":"Texto con [BLANK]","respuestas":["r1","r2"],"explicacion":"..."},\n  {"tipo":"relacionar","pregunta":"...","pares":[{"izquierda":"A","derecha":"B"}],"explicacion":"..."},\n  {"tipo":"clasificar","pregunta":"...","categorias":["A","B"],"elementos":[{"texto":"X","categoria":"A"}],"explicacion":"..."},\n  {"tipo":"ordenar","pregunta":"...","items":["a","b","c"],"ordenCorrecto":[0,1,2],"explicacion":"..."},\n  {"tipo":"escritura_libre","pregunta":"...","rubrica":"Criterios","longitudMinima":80,"explicacion":"..."}\n]\n\nREGLAS:\n- EXACTAMENTE ' + numPreguntasParaEstaClase + ' preguntas\n- Usa varios tipos\n- Para completar: MINIMO 2 espacios [BLANK]\n- Responde SOLO JSON, sin texto extra';
 
                     const { data } = await callOpenRouterWithFallback(
                         apiKey,
                         [
-                            { role: 'system', content: 'Eres un experto pedagogo especializado en crear cuestionarios educativos. Siempre respondes en JSON válido y completo, nunca cortes respuestas.' },
+                            { role: 'system', content: 'Eres un experto pedagogo. Siempre respondes JSON válido, nunca cortes respuestas.' },
                             { role: 'user', content: promptClase }
                         ],
                         6000,
@@ -15563,7 +15563,6 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                     }
 
                     generatedText = generatedText.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim();
-                    
                     let preguntasClase = null;
                     try {
                         const jsonMatch = generatedText.match(/\[[\s\S]*\]/);
@@ -15596,6 +15595,16 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                         if (!Array.isArray(normalized.items)) normalized.items = [];
                         if (!Array.isArray(normalized.categorias)) normalized.categorias = [];
                         if (!Array.isArray(normalized.elementos)) normalized.elementos = [];
+                        if (normalized.tipo === 'escritura_libre' && !normalized.rubrica) {
+                            normalized.rubrica = 'Evalúa la comprensión del tema.';
+                        }
+                        if (normalized.tipo === 'completar') {
+                            if (!Array.isArray(normalized.respuestas)) normalized.respuestas = [];
+                            const blanks = (normalized.texto || '').split('[BLANK]').length - 1;
+                            while (normalized.respuestas.length < blanks) {
+                                normalized.respuestas.push('Respuesta ' + (normalized.respuestas.length + 1));
+                            }
+                        }
                         return normalized;
                     });
 
@@ -15609,7 +15618,7 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                             if (!Array.isArray(p.respuestas) || p.respuestas.length < 2) return false;
                         }
                         if (p.tipo === 'relacionar' && (!Array.isArray(p.pares) || p.pares.length < 2)) return false;
-                        if (p.tipo === 'clasificar' && (!Array.isArray(p.categorias) || !Array.isArray(p.elementos))) return false;
+                        if (p.tipo === 'clasificar' && (!Array.isArray(p.categorias) || p.categorias.length === 0)) return false;
                         if (p.tipo === 'ordenar' && (!Array.isArray(p.items) || p.items.length < 2)) return false;
                         if (p.tipo === 'escritura_libre' && !p.rubrica) return false;
                         return true;
@@ -15637,91 +15646,111 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
             if (todasLasPreguntas.length < numPreguntasTotal) {
                 const faltantes = numPreguntasTotal - todasLasPreguntas.length;
                 console.log('⚠️ Faltan ' + faltantes + ' preguntas, generando adicionales...');
-                try {
-                    let contenidoRespaldo = '';
-                    const checkboxesConDatos = Array.from(checkboxes).filter(cb => {
-                        const claseId = cb.dataset.claseId;
-                        return todasLasPreguntas.some(p => p.claseId === claseId);
-                    });
-                    for (const checkbox of checkboxesConDatos) {
-                        const claseId = checkbox.dataset.claseId;
-                        const claseData = await obtenerContenidoClase(claseId);
-                        if (claseData) {
-                            const title = claseData.titulo || claseData.nombre || 'Sin título';
-                            const contenido = claseData.contenido || claseData.content || '';
-                            contenidoRespaldo += '\n=== ' + title + ' ===\n' + contenido + '\n';
-                        }
-                    }
-
-                    if (contenidoRespaldo.trim().length > 0) {
-                        const contenidoLimpio = stripHtml(contenidoRespaldo);
-                        const promptFaltantes = 'Eres un experto pedagogo. Basándote en el siguiente contenido combinado de clases, genera EXACTAMENTE ' + faltantes + ' preguntas adicionales de cuestionario interactivo.\n\nCONTENIDO:\n' + contenidoLimpio.substring(0, 6000) + '\n\nGENERA exactamente ' + faltantes + ' preguntas en formato JSON (array de objetos con tipo, pregunta, opciones/items según corresponda, respuestaCorrecta, explicacion). Para tipo completar usa MINIMO 2 ESPACIOS EN BLANCO [BLANK]. Responde SOLO con JSON válido.';
-
-                        const { data } = await callOpenRouterWithFallback(
-                            apiKey,
-                            [
-                                { role: 'system', content: 'Eres un experto pedagogo especializado en crear cuestionarios educativos. Siempre respondes en JSON válido y completo.' },
-                                { role: 'user', content: promptFaltantes }
-                            ],
-                            4000,
-                            0.7
-                        );
-
-                        let generatedText = '';
-                        if (data.choices && data.choices[0]?.message?.content) {
-                            generatedText = data.choices[0].message.content;
-                        }
-
-                        generatedText = generatedText.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim();
-                        let preguntasAdicionales = null;
-                        try {
-                            const jsonMatch = generatedText.match(/\[[\s\S]*\]/);
-                            if (jsonMatch) {
-                                preguntasAdicionales = JSON.parse(jsonMatch[0]);
+                let intentos = 0;
+                const maxIntentos = 3;
+                while (todasLasPreguntas.length < numPreguntasTotal && intentos < maxIntentos) {
+                    intentos++;
+                    console.log('🔄 Intento ' + intentos + ' de ' + maxIntentos + ' para generar ' + (numPreguntasTotal - todasLasPreguntas.length) + ' preguntas faltantes');
+                    try {
+                        let contenidoRespaldo = '';
+                        const checkboxesConDatos = Array.from(checkboxes).filter(cb => {
+                            const claseId = cb.dataset.claseId;
+                            return todasLasPreguntas.some(p => p.claseId === claseId);
+                        });
+                        for (const checkbox of checkboxesConDatos) {
+                            const claseId = checkbox.dataset.claseId;
+                            const claseData = await obtenerContenidoClase(claseId);
+                            if (claseData) {
+                                const title = claseData.titulo || claseData.nombre || 'Sin título';
+                                const contenido = claseData.contenido || claseData.content || '';
+                                contenidoRespaldo += '\n=== ' + title + ' ===\n' + contenido + '\n';
                             }
-                        } catch (e) {
-                            console.warn('Error parseando JSON adicional:', e);
                         }
 
-                        if (preguntasAdicionales && Array.isArray(preguntasAdicionales) && preguntasAdicionales.length > 0) {
-                            const necesarias = numPreguntasTotal - todasLasPreguntas.length;
-                            if (preguntasAdicionales.length > necesarias) {
-                                preguntasAdicionales = preguntasAdicionales.slice(0, necesarias);
-                            }
-                            preguntasAdicionales = preguntasAdicionales.map(p => {
-                                const normalized = { ...p };
-                                if (!Array.isArray(normalized.opciones)) normalized.opciones = [];
-                                if (!Array.isArray(normalized.respuestas)) normalized.respuestas = [];
-                                if (!Array.isArray(normalized.pares)) normalized.pares = [];
-                                if (!Array.isArray(normalized.ordenCorrecto)) normalized.ordenCorrecto = [];
-                                if (!Array.isArray(normalized.items)) normalized.items = [];
-                                if (!Array.isArray(normalized.categorias)) normalized.categorias = [];
-                                if (!Array.isArray(normalized.elementos)) normalized.elementos = [];
-                                return normalized;
-                            });
+                        if (contenidoRespaldo.trim().length > 0) {
+                            const contenidoLimpio = stripHtml(contenidoRespaldo);
+                            const promptFaltantes = 'Eres un experto pedagogo. Genera EXACTAMENTE ' + (numPreguntasTotal - todasLasPreguntas.length) + ' preguntas en JSON basadas en este contenido. Usa tipo completar con MINIMO 2 ESPACIOS [BLANK]. Responde SOLO JSON:\n' + contenidoLimpio.substring(0, 6000);
 
-                            preguntasAdicionales = preguntasAdicionales.filter(p => {
-                                if (!p || !p.tipo || !p.pregunta) return false;
-                                if (p.tipo === 'quiz' && (!Array.isArray(p.opciones) || p.opciones.length < 2)) return false;
-                                if (p.tipo === 'verdadero_falso' && typeof p.respuestaCorrecta !== 'boolean') return false;
-                                if (p.tipo === 'completar') {
-                                    const blanks = (p.texto || '').split('[BLANK]').length - 1;
-                                    if (blanks < 2) return false;
-                                    if (!Array.isArray(p.respuestas) || p.respuestas.length < 2) return false;
+                            const { data } = await callOpenRouterWithFallback(
+                                apiKey,
+                                [
+                                    { role: 'system', content: 'Eres un experto pedagogo. Responde SOLO JSON válido, nunca cortes respuestas.' },
+                                    { role: 'user', content: promptFaltantes }
+                                ],
+                                4000,
+                                0.7
+                            );
+
+                            let generatedText = '';
+                            if (data.choices && data.choices[0]?.message?.content) {
+                                generatedText = data.choices[0].message.content;
+                            }
+
+                            generatedText = generatedText.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim();
+                            let preguntasAdicionales = null;
+                            try {
+                                const jsonMatch = generatedText.match(/\[[\s\S]*\]/);
+                                if (jsonMatch) {
+                                    preguntasAdicionales = JSON.parse(jsonMatch[0]);
                                 }
-                                if (p.tipo === 'relacionar' && (!Array.isArray(p.pares) || p.pares.length < 2)) return false;
-                                if (p.tipo === 'clasificar' && (!Array.isArray(p.categorias) || !Array.isArray(p.elementos))) return false;
-                                if (p.tipo === 'ordenar' && (!Array.isArray(p.items) || p.items.length < 2)) return false;
-                                if (p.tipo === 'escritura_libre' && !p.rubrica) return false;
-                                return true;
-                            });
+                            } catch (e) {
+                                console.warn('Error parseando JSON adicional:', e);
+                            }
 
-                            todasLasPreguntas = todasLasPreguntas.concat(preguntasAdicionales);
-                            console.log('✅ ' + preguntasAdicionales.length + ' preguntas adicionales generadas');
+                            if (preguntasAdicionales && Array.isArray(preguntasAdicionales) && preguntasAdicionales.length > 0) {
+                                const necesarias = numPreguntasTotal - todasLasPreguntas.length;
+                                if (preguntasAdicionales.length > necesarias) {
+                                    preguntasAdicionales = preguntasAdicionales.slice(0, necesarias);
+                                }
+                                preguntasAdicionales = preguntasAdicionales.map(p => {
+                                    const normalized = { ...p };
+                                    if (!Array.isArray(normalized.opciones)) normalized.opciones = [];
+                                    if (!Array.isArray(normalized.respuestas)) normalized.respuestas = [];
+                                    if (!Array.isArray(normalized.pares)) normalized.pares = [];
+                                    if (!Array.isArray(normalized.ordenCorrecto)) normalized.ordenCorrecto = [];
+                                    if (!Array.isArray(normalized.items)) normalized.items = [];
+                                    if (!Array.isArray(normalized.categorias)) normalized.categorias = [];
+                                    if (!Array.isArray(normalized.elementos)) normalized.elementos = [];
+                                    if (normalized.tipo === 'escritura_libre' && !normalized.rubrica) {
+                                        normalized.rubrica = 'Evalúa la comprensión del tema.';
+                                    }
+                                    if (normalized.tipo === 'completar') {
+                                        if (!Array.isArray(normalized.respuestas)) normalized.respuestas = [];
+                                        const blanks = (normalized.texto || '').split('[BLANK]').length - 1;
+                                        while (normalized.respuestas.length < blanks) {
+                                            normalized.respuestas.push('Respuesta ' + (normalized.respuestas.length + 1));
+                                        }
+                                    }
+                                    return normalized;
+                                });
+
+                                preguntasAdicionales = preguntasAdicionales.filter(p => {
+                                    if (!p || !p.tipo || !p.pregunta) return false;
+                                    if (p.tipo === 'quiz' && (!Array.isArray(p.opciones) || p.opciones.length < 2)) return false;
+                                    if (p.tipo === 'verdadero_falso' && typeof p.respuestaCorrecta !== 'boolean') return false;
+                                    if (p.tipo === 'completar') {
+                                        const blanks = (p.texto || '').split('[BLANK]').length - 1;
+                                        if (blanks < 2) return false;
+                                        if (!Array.isArray(p.respuestas) || p.respuestas.length < 2) return false;
+                                    }
+                                    if (p.tipo === 'relacionar' && (!Array.isArray(p.pares) || p.pares.length < 2)) return false;
+                                    if (p.tipo === 'clasificar' && (!Array.isArray(p.categorias) || p.categorias.length === 0)) return false;
+                                    if (p.tipo === 'ordenar' && (!Array.isArray(p.items) || p.items.length < 2)) return false;
+                                    if (p.tipo === 'escritura_libre' && !p.rubrica) return false;
+                                    return true;
+                                });
+
+                                todasLasPreguntas = todasLasPreguntas.concat(preguntasAdicionales);
+                                console.log('✅ ' + preguntasAdicionales.length + ' preguntas adicionales generadas');
+                            }
                         }
+                    } catch (error) {
+                        console.error('Error generando preguntas adicionales:', error);
                     }
-                } catch (error) {
-                    console.error('Error generando preguntas adicionales:', error);
+                }
+
+                if (todasLasPreguntas.length < numPreguntasTotal) {
+                    console.log('⚠️ No se pudieron generar todas las preguntas. Total final: ' + todasLasPreguntas.length);
                 }
             }
 
@@ -15736,7 +15765,7 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
             // Mostrar preguntas en el preview
             const previewDiv = document.getElementById('autoQuestionsPreview');
             
-            // HTML de cada pregunta con checkbox y opciones de edición
+            // HTML de cada pregunta con checkbox y opciones de edicion
             let preguntasHtml = todasLasPreguntas.map((p, i) => {
                 let contenidoHtml = '';
                 
@@ -15820,7 +15849,7 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                         contenidoHtml = `
                             <div style="background:#f0f9ff; padding:0.75rem; border-radius:8px; border-left:3px solid #0ea5e9;">
                                 <p style="margin:0 0 0.5rem 0; color:#0369a1; font-size:0.9rem;"><strong><i class="fas fa-robot"></i> Rúbrica para evaluación IA:</strong></p>
-                                <p style="margin:0; color:#0369a1; font-size:0.88rem; white-space:pre-line;">${p.rubrica}</p>
+                                <p style="margin:0; color:#0369a1; font-size:0.88rem; white-space:pre-line;">${p.rubrica || 'Sin rúbrica'}</p>
                                 ${p.longitudMinima ? `<p style="margin:0.5rem 0 0 0; color:#0369a1; font-size:0.85rem;"><i class="fas fa-text-width"></i> Mínimo ${p.longitudMinima} palabras</p>` : ''}
                             </div>
                         `;
@@ -15852,6 +15881,7 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                         </span>
                         <div class="pregunta-texto" style="font-size:1.05rem; font-weight:600; color:#1e293b; margin-bottom:1rem;">${i + 1}. ${p.pregunta}</div>
                         ${contenidoHtml}
+                        ${p.claseFuente ? `<div style="margin-top: 0.5rem; font-size: 0.8rem; color: #64748b;"><i class="fas fa-book"></i> Fuente: ${p.claseFuente}</div>` : ''}
                         <div style="margin-top: 1rem; padding: 0.75rem; background: #f0fdf4; border-radius: 8px; border-left: 3px solid #10b981;">
                             <strong style="color: #166534;"><i class="fas fa-lightbulb"></i> Explicación:</strong>
                             <p style="margin: 0.5rem 0 0 0; color: #166534;">${p.explicacion}</p>
@@ -15862,9 +15892,9 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
             
             previewDiv.innerHTML = `
                 <div style="margin-bottom: 1.5rem;">
-                    <h3 style="color: #0a2463; margin-bottom: 1rem;"><i class="fas fa-check-circle" style="color: #10b981;"></i> ${todasLasPreguntas.length} Preguntas Generadas</h3>
+                    <h3 style="color: #0a2463; margin-bottom: 1rem;"><i class="fas fa-check-circle" style="color: #10b981;"></i> ${todasLasPreguntas.length} Preguntas Generadas (${numPreguntasTotal} solicitadas)</h3>
                     <div style="background: #f0fdf4; border: 2px solid #10b981; border-radius: 8px; padding: 1rem; margin-bottom: 1.5rem;">
-                        <p style="margin: 0; color: #166534;"><strong>💡 Consejo:</strong> Revisa cada pregunta, desselecciona las que no quieras incluir, y luego presiona "Guardar Cuestionario Automático"</p>
+                        <p style="margin: 0; color: #166534;"><strong>💡 Distribución:</strong> ${preguntasPorClase} preguntas por clase ${preguntasRestantes > 0 ? `+ ${preguntasRestantes} clase(s) con 1 pregunta extra` : ''} | Total: ${todasLasPreguntas.length} preguntas de ${numClases} clases</p>
                     </div>
                     <div style="margin-bottom: 1rem; display: flex; gap: 0.5rem;">
                         <button onclick="seleccionarTodasPreguntasCuestionario()" style="padding: 0.5rem 1rem; background: #10b981; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600;">
@@ -15883,12 +15913,20 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
             sessionStorage.setItem('autoGeneratedQuestions', JSON.stringify(todasLasPreguntas));
             window.preguntasGeneradas = todasLasPreguntas;
             
-            // Mostrar preguntas usando la función mejorada con diseño moderno
+            // Mostrar preguntas usando la funcion mejorada con diseño moderno
             mostrarPreviewPreguntas(todasLasPreguntas);
             
-            alert('✅ ' + todasLasPreguntas.length + ' preguntas generadas exitosamente.');
+            alert('✅ ' + todasLasPreguntas.length + ' preguntas generadas exitosamente de ' + numClases + ' clases.');
         }
 
+        // Función auxiliar para mezclar array (Fisher-Yates)
+        function shuffleArray(array) {
+            for (let i = array.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [array[i], array[j]] = [array[j], array[i]];
+            }
+            return array;
+        }
         // Función auxiliar para mezclar array (Fisher-Yates)
         function shuffleArray(array) {
             for (let i = array.length - 1; i > 0; i--) {
