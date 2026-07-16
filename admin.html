@@ -15542,7 +15542,7 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                         continue;
                     }
 
-                    const promptClase = 'Eres un experto pedagogo. Analiza el siguiente contenido de la clase "' + title + '" y genera EXACTAMENTE ' + numPreguntasParaEstaClase + ' preguntas de cuestionario interactivo para evaluar el aprendizaje del estudiante.\n\nCONTENIDO DE LA CLASE:\n' + contenidoLimpio.substring(0, 6000) + '\n\nGENERA un cuestionario con EXACTAMENTE ' + numPreguntasParaEstaClase + ' preguntas en formato JSON (array). Cada pregunta debe tener: tipo, pregunta, y los campos correspondientes según el tipo (opciones/respuestaCorrecta para quiz, respuestaCorrecta para verdadero_falso, items/ordenCorrecto para ordenar, texto/respuestas para completar, pares para relacionar, categorias/elementos para clasificar, rubrica/longitudMinima para escritura_libre). Responde SOLO con JSON válido.';
+                    const promptClase = 'Eres un experto pedagogo. Analiza el siguiente contenido de la clase "' + title + '" y genera EXACTAMENTE ' + numPreguntasParaEstaClase + ' preguntas de cuestionario interactivo para evaluar el aprendizaje del estudiante.\n\nCONTENIDO DE LA CLASE:\n' + contenidoLimpio.substring(0, 6000) + '\n\nGENERA un cuestionario con EXACTAMENTE ' + numPreguntasParaEstaClase + ' preguntas en formato JSON (array). Cada pregunta debe tener: tipo, pregunta, y los campos correspondientes según el tipo (opciones/respuestaCorrecta para quiz, respuestaCorrecta para verdadero_falso, items/ordenCorrecto para ordenar, texto/respuestas para completar -MINIMO 2 ESPACIOS EN BLANCO-, pares para relacionar, categorias/elementos para clasificar, rubrica/longitudMinima para escritura_libre). Responde SOLO con JSON válido.';
 
                     const { data } = await callOpenRouterWithFallback(
                         apiKey,
@@ -15590,6 +15590,29 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                         return normalized;
                     });
 
+                    preguntasClase = preguntasClase.filter(p => {
+                        if (!p.tipo || !p.pregunta) return false;
+                        switch (p.tipo) {
+                            case 'quiz':
+                                return Array.isArray(p.opciones) && p.opciones.length >= 2;
+                            case 'verdadero_falso':
+                                return typeof p.respuestaCorrecta === 'boolean';
+                            case 'completar':
+                                const blanks = (p.texto || '').split('[BLANK]').length - 1;
+                                return blanks >= 2 && Array.isArray(p.respuestas) && p.respuestas.length >= 2;
+                            case 'relacionar':
+                                return Array.isArray(p.pares) && p.pares.length >= 2 && p.pares.every(par => par && par.izquierda && par.derecha);
+                            case 'clasificar':
+                                return Array.isArray(p.categorias) && p.categorias.length >= 1 && Array.isArray(p.elementos) && p.elementos.length >= 2;
+                            case 'ordenar':
+                                return Array.isArray(p.items) && p.items.length >= 2 && Array.isArray(p.ordenCorrecto) && p.ordenCorrecto.length === p.items.length;
+                            case 'escritura_libre':
+                                return typeof p.rubrica === 'string' && p.rubrica.length > 0;
+                            default:
+                                return false;
+                        }
+                    });
+
                     todasLasPreguntas = todasLasPreguntas.concat(preguntasClase);
                     clasesProcesadas++;
 
@@ -15630,7 +15653,7 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
 
                     if (contenidoRespaldo.trim().length > 0) {
                         const contenidoLimpio = stripHtml(contenidoRespaldo);
-                        const promptFaltantes = 'Eres un experto pedagogo. Basándote en el siguiente contenido combinado de clases, genera EXACTAMENTE ' + faltantes + ' preguntas adicionales de cuestionario interactivo.\n\nCONTENIDO:\n' + contenidoLimpio.substring(0, 6000) + '\n\nGENERA exactamente ' + faltantes + ' preguntas en formato JSON (array de objetos con tipo, pregunta, opciones/items según corresponda, respuestaCorrecta, explicacion). Responde SOLO con JSON válido.';
+                        const promptFaltantes = 'Eres un experto pedagogo. Basándote en el siguiente contenido combinado de clases, genera EXACTAMENTE ' + faltantes + ' preguntas adicionales de cuestionario interactivo.\n\nCONTENIDO:\n' + contenidoLimpio.substring(0, 6000) + '\n\nGENERA exactamente ' + faltantes + ' preguntas en formato JSON (array de objetos con tipo, pregunta, opciones/items según corresponda, respuestaCorrecta, explicacion). Para tipo completar usa MINIMO 2 ESPACIOS EN BLANCO [BLANK]. Responde SOLO con JSON válido.';
 
                         const { data } = await callOpenRouterWithFallback(
                             apiKey,
@@ -15666,6 +15689,30 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                                 if (!Array.isArray(normalized.elementos)) normalized.elementos = [];
                                 return normalized;
                             });
+
+                            preguntasAdicionales = preguntasAdicionales.filter(p => {
+                                if (!p.tipo || !p.pregunta) return false;
+                                switch (p.tipo) {
+                                    case 'quiz':
+                                        return Array.isArray(p.opciones) && p.opciones.length >= 2;
+                                    case 'verdadero_falso':
+                                        return typeof p.respuestaCorrecta === 'boolean';
+                                    case 'completar':
+                                        const blanks = (p.texto || '').split('[BLANK]').length - 1;
+                                        return blanks >= 2 && Array.isArray(p.respuestas) && p.respuestas.length >= 2;
+                                    case 'relacionar':
+                                        return Array.isArray(p.pares) && p.pares.length >= 2 && p.pares.every(par => par && par.izquierda && par.derecha);
+                                    case 'clasificar':
+                                        return Array.isArray(p.categorias) && p.categorias.length >= 1 && Array.isArray(p.elementos) && p.elementos.length >= 2;
+                                    case 'ordenar':
+                                        return Array.isArray(p.items) && p.items.length >= 2 && Array.isArray(p.ordenCorrecto) && p.ordenCorrecto.length === p.items.length;
+                                    case 'escritura_libre':
+                                        return typeof p.rubrica === 'string' && p.rubrica.length > 0;
+                                    default:
+                                        return false;
+                                }
+                            });
+
                             todasLasPreguntas = todasLasPreguntas.concat(preguntasAdicionales);
                             console.log('✅ ' + preguntasAdicionales.length + ' preguntas adicionales generadas');
                         }
