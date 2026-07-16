@@ -2053,8 +2053,10 @@ function updateProgress() {
     }
 }
 
-window.submitQuiz = async function() {
-    // Verificar que todas las preguntas estén respondidas
+window.submitQuiz = async function(autoSubmit = false) {
+    const submitBtn = document.getElementById('submitBtn');
+    if (submitBtn) submitBtn.disabled = true;
+
     function isAnswered(answer, tipo) {
         if (answer === null || answer === undefined) return false;
         if ((tipo==='multiple'||tipo==='quiz'||tipo==='verdadero_falso') && answer === null) return false;
@@ -2069,10 +2071,7 @@ window.submitQuiz = async function() {
     if (unanswered !== -1) {
         alert(`Por favor responde la pregunta ${unanswered + 1} antes de enviar.`);
         goToQuestion(unanswered);
-        return;
-    }
-
-    if (!confirm('¿Estás seguro de que quieres enviar tus respuestas? No podrás modificarlas después.')) {
+        if (submitBtn) submitBtn.disabled = false;
         return;
     }
 
@@ -2084,34 +2083,8 @@ window.submitQuiz = async function() {
     }
 
     try {
-        // Si es un reintento, marcarlo como usado
-        const reintentosQuery = query(
-            collection(db, 'reintentosEvaluaciones'), // Usamos la misma colección por ahora
-            where('estudianteId', '==', currentUser.email),
-            where('cuestionarioId', '==', currentQuiz.id) // Buscar por cuestionarioId
-        );
-        const reintentosSnapshot = await getDocs(reintentosQuery);
-        
-        // Filtrar reintentos que no han sido usados (usado == false o campo no existe)
-        const reintentosDisponibles = reintentosSnapshot.docs.filter(doc => {
-            const data = doc.data();
-            return data.usado === false || data.usado === undefined;
-        });
-        
-        if (reintentosDisponibles.length > 0) {
-            // Marcar el primer reintento disponible como usado
-            const reintentoDoc = reintentosDisponibles[0];
-            await updateDoc(doc(db, 'reintentosEvaluaciones', reintentoDoc.id), {
-                usado: true,
-                fechaUsado: new Date()
-            });
-            console.log('Reintento marcado como usado al enviar cuestionario');
-        }
-
-        // Preparar datos para enviar - Serializar respuestas complejas para Firestore
         const respuestasSerializadas = answers.map((resp, index) => {
             const tipo = currentQuiz.preguntas[index]?.tipo || 'multiple';
-            
             if (tipo === 'completar' && Array.isArray(resp)) {
                 return { tipo: 'completar', valor: resp };
             } else if (tipo === 'ordenar' && Array.isArray(resp)) {
@@ -2144,7 +2117,6 @@ window.submitQuiz = async function() {
             }
         };
 
-        // Calcular calificación automática para todos los tipos
         let correctas = 0;
         let preguntasAbiertas = [];
         let preguntasDetalladas = [];
@@ -2168,11 +2140,9 @@ window.submitQuiz = async function() {
                 esCorrecta = resp === corrIdx;
                 detalles.respuestaCorrecta = corrIdx;
                 detalles.opciones = pregunta.opciones;
-
             } else if (tipo === 'verdadero_falso') {
                 esCorrecta = resp === pregunta.respuestaCorrecta;
                 detalles.respuestaCorrecta = pregunta.respuestaCorrecta;
-
             } else if (tipo === 'completar') {
                 const esperadas = pregunta.respuestas || [];
                 const blanks = resp || [];
@@ -2181,7 +2151,6 @@ window.submitQuiz = async function() {
                 );
                 detalles.respuestasCorrectas = esperadas;
                 detalles.respuestaCorrecta = esperadas;
-
             } else if (tipo === 'relacionar') {
                 const pares = pregunta.pares || [];
                 const derechas = window._relacionarDerechas?.[index] || pares.map(p => p.derecha);
@@ -2192,7 +2161,6 @@ window.submitQuiz = async function() {
                     if (rightIdx === undefined || derechas[rightIdx] !== par.derecha) esCorrecta = false;
                 });
                 detalles.pares = pares;
-
             } else if (tipo === 'clasificar') {
                 const elementos = pregunta.elementos || [];
                 const categorias = pregunta.categorias || [];
@@ -2204,15 +2172,13 @@ window.submitQuiz = async function() {
                 });
                 detalles.elementos = elementos;
                 detalles.categorias = categorias;
-
             } else if (tipo === 'ordenar') {
                 const itemsCorrectos = pregunta.itemsCorrectos || pregunta.items || [];
                 const respOrden = resp || [];
                 esCorrecta = itemsCorrectos.length > 0 && itemsCorrectos.every((item, i) => item === respOrden[i]);
                 detalles.itemsCorrectos = itemsCorrectos;
                 detalles.respuestaCorrecta = itemsCorrectos;
-
-            } else { // escritura_libre / open
+            } else {
                 preguntasAbiertas.push({
                     indice: index,
                     texto: pregunta.pregunta,
@@ -2222,14 +2188,12 @@ window.submitQuiz = async function() {
 
             detalles.correcta = esCorrecta;
             preguntasDetalladas.push(detalles);
-            
             if (esCorrecta && tipo !== 'escritura_libre' && tipo !== 'open') {
                 correctas++;
             }
         });
 
         const totalAutoGradable = currentQuiz.preguntas.length - preguntasAbiertas.length;
-
         respuestasData.puntosPorPregunta = puntosPorPregunta;
         respuestasData.calificacionAutomatica = Math.round((correctas / totalAutoGradable) * 100);
         respuestasData.calificacionAbiertas = 0;
@@ -2241,137 +2205,147 @@ window.submitQuiz = async function() {
         respuestasData.totalAutoGradable = totalAutoGradable;
         respuestasData.preguntasDetalladas = preguntasDetalladas;
 
-        // Crear ID único basado en estudiante + cuestionario (solo se guarda el último intento)
         const docId = `${currentUser.email.replace(/[^a-zA-Z0-9]/g, '_')}_${currentQuiz.id}`;
-        
-        // Verificar si ya existe una respuesta anterior para contar intentos
         const docRef = doc(db, 'respuestasCuestionarios', docId);
         const existingDoc = await getDoc(docRef);
-        
         if (existingDoc.exists()) {
-            // Incrementar contador de intentos
             respuestasData.numeroIntento = (existingDoc.data().numeroIntento || 1) + 1;
-            console.log(`Actualizando intento #${respuestasData.numeroIntento} del cuestionario`);
         } else {
             respuestasData.numeroIntento = 1;
-            console.log('Primer intento del cuestionario');
         }
 
-        // Limpiar valores undefined antes de guardar en Firestore
-        function removeUndefined(obj) {
-            if (obj === null || obj === undefined) return null;
-            if (typeof obj !== 'object') return obj;
-            if (Array.isArray(obj)) {
-                return obj.map(removeUndefined).filter(v => v !== null);
-            }
-            const cleaned = {};
-            for (const key in obj) {
-                if (obj.hasOwnProperty(key)) {
-                    const value = obj[key];
-                    if (value !== undefined && value !== null) {
-                        cleaned[key] = removeUndefined(value);
-                    }
-                }
-            }
-            return cleaned;
+        if (autoSubmit) {
+            await setDoc(docRef, respuestasData);
+            await otorgarPuntosCuestionario(currentUser);
+            window.location.href = 'estudiante.html';
+        } else {
+            sessionStorage.setItem('pendingQuizSubmission', JSON.stringify({
+                respuestasData: respuestasData,
+                docId: docId,
+                existingDoc: existingDoc.exists()
+            }));
+            showSubmitConfirmationModal(respuestasData);
+        }
+    } catch (error) {
+        console.error('Error preparing quiz submission:', error);
+        alert('Error al preparar el envío. Inténtalo de nuevo.');
+        if (submitBtn) submitBtn.disabled = false;
+    }
+};
+
+async function otorgarPuntosCuestionario(currentUser) {
+    let puntosPorCuestionario = 25;
+    try {
+        const configSnapshot = await getDoc(doc(db, 'configuracion', 'gamificacion'));
+        if (configSnapshot.exists()) {
+            puntosPorCuestionario = configSnapshot.data().puntosCuestionario || 25;
         }
 
-        const respuestasDataLimpia = removeUndefined(respuestasData);
+        const userId = currentUser.id || currentUser.email;
+        const userRef = doc(db, 'users', userId);
 
-        // Guardar/Actualizar en Firestore (siempre sobrescribe con el último intento)
-        await setDoc(docRef, respuestasDataLimpia);
+        await runTransaction(db, async (transaction) => {
+            const userDoc = await transaction.get(userRef);
+            const currentPuntos = userDoc.exists() ? (userDoc.data().puntos || 0) : 0;
+            const nuevosPuntos = currentPuntos + puntosPorCuestionario;
+            if (userDoc.exists()) {
+                transaction.update(userRef, { puntos: nuevosPuntos });
+            } else {
+                transaction.set(userRef, {
+                    email: currentUser.email,
+                    nombre: currentUser.nombre || currentUser.name || currentUser.email,
+                    puntos: puntosPorCuestionario,
+                    fechaCreacion: new Date()
+                });
+            }
+        });
+        console.log('Puntos otorgados exitosamente');
+    } catch (pointsError) {
+        console.error('Error otorgando puntos:', pointsError);
+    }
+}
+
+async function confirmarEnvioCuestionario() {
+    const pending = sessionStorage.getItem('pendingQuizSubmission');
+    if (!pending) {
+        window.location.href = 'estudiante.html';
+        return;
+    }
+
+    const { respuestasData, docId, existingDoc } = JSON.parse(pending);
+    const docRef = doc(db, 'respuestasCuestionarios', docId);
+    const submitBtn = document.getElementById('submitBtn');
+    if (submitBtn) submitBtn.disabled = true;
+
+    try {
+        await setDoc(docRef, respuestasData);
         console.log('Respuesta guardada exitosamente en Firebase:', docId);
 
-        // Otorgar puntos por completar cuestionario
-        let puntosPorCuestionario = 25;
-        let puntosOtorgados = false;
-        try {
-            console.log('Obteniendo configuración de gamificación...');
-            const configSnapshot = await getDoc(doc(db, 'configuracion', 'gamificacion'));
-            if (configSnapshot.exists()) {
-                puntosPorCuestionario = configSnapshot.data().puntosCuestionario || 25;
-                console.log('Puntos por cuestionario:', puntosPorCuestionario);
-            }
-            
-            const userId = currentUser.id || currentUser.email;
-            const userRef = doc(db, 'users', userId);
-            console.log('Iniciando transacción para usuario:', userId);
-            
-            await runTransaction(db, async (transaction) => {
-                const userDoc = await transaction.get(userRef);
-                const currentPuntos = userDoc.exists() ? (userDoc.data().puntos || 0) : 0;
-                
-                console.log('Puntos actuales:', currentPuntos, 'Usuario existe:', userDoc.exists());
-                
-                const nuevosPuntos = currentPuntos + puntosPorCuestionario;
-                
-                if (userDoc.exists()) {
-                    console.log('Actualizando puntos de usuario existente:', nuevosPuntos);
-                    transaction.update(userRef, { puntos: nuevosPuntos });
-                } else {
-                    console.log('Creando nuevo documento de usuario con puntos:', puntosPorCuestionario);
-                    transaction.set(userRef, {
-                        email: currentUser.email,
-                        nombre: currentUser.nombre || currentUser.name || currentUser.email,
-                        puntos: puntosPorCuestionario,
-                        fechaCreacion: new Date()
-                    });
-                }
-            });
-            
-            puntosOtorgados = true;
-            console.log('Puntos otorgados exitosamente');
-        } catch (pointsError) {
-            console.error('Error en transacción de puntos:', pointsError);
-            console.error('Stack trace:', pointsError.stack);
-            
-            // Si la transacción falló, intentar actualizar directamente
-            try {
-                console.log('Intentando actualización directa (sin transacción)...');
-                const userId = currentUser.id || currentUser.email;
-                const userRef = doc(db, 'users', userId);
-                const userDoc = await getDoc(userRef);
-                
-                if (userDoc.exists()) {
-                    const currentPuntos = userDoc.data().puntos || 0;
-                    await updateDoc(userRef, { puntos: currentPuntos + puntosPorCuestionario });
-                    console.log('Puntos actualizados directamente');
-                    puntosOtorgados = true;
-                } else {
-                    await setDoc(userRef, {
-                        email: currentUser.email,
-                        nombre: currentUser.nombre || currentUser.name || currentUser.email,
-                        puntos: puntosPorCuestionario,
-                        fechaCreacion: new Date()
-                    });
-                    console.log('Documento de usuario creado directamente');
-                    puntosOtorgados = true;
-                }
-            } catch (fallbackError) {
-                console.error('Error en actualización directa:', fallbackError);
-                puntosOtorgados = false;
-            }
-        }
+        const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
+        await otorgarPuntosCuestionario(currentUser);
 
-        // Mostrar resultado con interfaz premium
-        const calificacion = respuestasData.calificacion || respuestasData.calificacionAutomatica;
-        mostrarResultadoPremium(respuestasData, puntosPorCuestionario, puntosOtorgados);
-
-        // Marcar para que al volver a la lista de cuestionarios se abra la revisión automáticamente
-        try {
-            sessionStorage.setItem('reviewAfterRedirect', JSON.stringify({ id: currentQuiz.id, tipo: 'cuestionario' }));
-            // Esperar un momento para que el usuario vea el resultado y luego redirigir al listado
-            setTimeout(() => {
-                window.location.href = 'estudiante.html';
-            }, 1200);
-        } catch (e) {
-            console.warn('No se pudo establecer reviewAfterRedirect en sessionStorage:', e);
-        }
-        
+        sessionStorage.removeItem('pendingQuizSubmission');
+        window.location.href = 'estudiante.html';
     } catch (error) {
-        console.error('Error submitting quiz:', error);
+        console.error('Error guardando respuesta:', error);
         alert('Error al enviar las respuestas. Inténtalo de nuevo.');
+        if (submitBtn) submitBtn.disabled = false;
     }
+}
+
+function showSubmitConfirmationModal(respuestasData) {
+    const calificacion = respuestasData.calificacion || respuestasData.calificacionAutomatica;
+    const aprobado = calificacion >= 70;
+    const correctas = respuestasData.correctas || 0;
+    const total = respuestasData.totalAutoGradable || currentQuiz.preguntas.length;
+
+    const modalHtml = `
+        <div id="submitConfirmModal" style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.6); z-index: 10000; display: flex; align-items: center; justify-content: center; padding: 2rem; box-sizing: border-box;">
+            <div style="background: white; border-radius: 20px; padding: 2rem; max-width: 700px; width: 100%; max-height: 90vh; overflow-y: auto; position: relative; box-shadow: 0 25px 50px rgba(0,0,0,0.25);">
+                <button onclick="cerrarModalConfirmacion()" style="position: absolute; top: 1rem; right: 1rem; background: none; border: none; font-size: 1.5rem; cursor: pointer; color: #64748b; width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center; transition: all 0.2s;" onmouseover="this.style.background='#f1f5f9'" onmouseout="this.style.background='none'">
+                    <i class="fas fa-times"></i>
+                </button>
+
+                <div style="text-align: center; margin-bottom: 2rem;">
+                    <div style="width: 100px; height: 100px; border-radius: 50%; background: ${aprobado ? 'linear-gradient(135deg, #10b981, #059669)' : 'linear-gradient(135deg, #ef4444, #dc2626)'}; display: flex; align-items: center; justify-content: center; margin: 0 auto 1rem; box-shadow: 0 10px 30px ${aprobado ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)'};">
+                        <div style="color: white; text-align: center;">
+                            <div style="font-size: 2rem; font-weight: bold;">${Math.round(calificacion)}%</div>
+                            <div style="font-size: 0.75rem; opacity: 0.9;">${aprobado ? 'APROBADO' : 'REPROBADO'}</div>
+                        </div>
+                    </div>
+                    <h2 style="margin: 0 0 0.5rem; color: #0a1628; font-size: 1.5rem;">${aprobado ? '¡Felicitaciones!' : 'Sigue intentando'}</h2>
+                    <p style="color: #64748b; margin: 0;">Respuestas correctas: ${correctas} de ${total}</p>
+                </div>
+
+                <div style="background: #f8fafc; border-radius: 12px; padding: 1.5rem; margin-bottom: 2rem; max-height: 400px; overflow-y: auto;">
+                    <h3 style="margin: 0 0 1rem; color: #0a1628; font-size: 1.1rem; display: flex; align-items: center; gap: 0.5rem;">
+                        <i class="fas fa-list-check"></i> Revisión de Respuestas
+                    </h3>
+                    ${(respuestasData.preguntasDetalladas || []).map((d, idx) => `
+                        <div style="display: flex; align-items: center; gap: 0.75rem; padding: 0.75rem; margin-bottom: 0.5rem; border-radius: 10px; background: ${d.correcta ? '#d1fae5' : '#fee2e2'}; border: 1px solid ${d.correcta ? '#10b981' : '#ef4444'};">
+                            <span style="width: 28px; height: 28px; border-radius: 50%; background: ${d.correcta ? '#10b981' : '#ef4444'}; color: white; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 0.85rem; flex-shrink: 0;">${idx + 1}</span>
+                            <span style="flex: 1; font-size: 0.95rem; color: #0a1628; font-weight: 500;">${d.pregunta}</span>
+                            <span style="font-size: 1.2rem;">${d.correcta ? '✅' : '❌'}</span>
+                        </div>
+                    `).join('')}
+                </div>
+
+                <div style="display: flex; gap: 1rem; justify-content: center;">
+                    <button onclick="confirmarEnvioCuestionario()" style="padding: 1rem 2rem; background: linear-gradient(135deg, #667eea, #764ba2); color: white; border: none; border-radius: 12px; font-size: 1rem; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 0.5rem; box-shadow: 0 4px 15px rgba(102,126,234,0.4); transition: all 0.2s;" onmouseover="this.style.transform='translateY(-2px)'; this.style.boxShadow='0 6px 20px rgba(102,126,234,0.5)'" onmouseout="this.style.transform='none'; this.style.boxShadow='0 4px 15px rgba(102,126,234,0.4)'">
+                        <i class="fas fa-check-circle"></i> Aceptar
+                    </button>
+                </div>
+            </div>
+        </div>
+    `;
+
+    document.body.insertAdjacentHTML('beforeend', modalHtml);
+}
+
+function cerrarModalConfirmacion() {
+    const modal = document.getElementById('submitConfirmModal');
+    if (modal) modal.remove();
+    confirmarEnvioCuestionario();
 }
 
 function startTimer() {
@@ -2386,7 +2360,7 @@ function startTimer() {
             timerDisplay.classList.add('critical');
             timeLeftElement.textContent = '00:00';
             alert('¡Tiempo agotado! Tus respuestas serán enviadas automáticamente.');
-            submitQuiz();
+            await submitQuiz(true);
             return;
         }
         
@@ -2421,7 +2395,11 @@ function formatTime(seconds) {
 }
 
 // Expose functions to global scope
-// Functions are already assigned above
+window.submitQuiz = submitQuiz;
+window.confirmarEnvioCuestionario = confirmarEnvioCuestionario;
+window.cerrarModalConfirmacion = cerrarModalConfirmacion;
+window.showSubmitConfirmationModal = showSubmitConfirmationModal;
+window.otorgarPuntosCuestionario = otorgarPuntosCuestionario;
     </script>
 </body>
 </html></content>
