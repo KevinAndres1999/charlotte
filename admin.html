@@ -5393,18 +5393,6 @@
                         <p style="color: white;">Genera clases automáticamente con IA - elige metodología constructivista o tu propio prompt</p>
                     </div>
 
-                    <!-- API Key para Clases -->
-                    <div class="quiz-form-card" style="margin-bottom: 20px; background: #f0fdf4; border: 2px solid #10b981;">
-                        <h4><i class="fas fa-key"></i> Configuración de IA (OpenRouter)</h4>
-                        <div class="form-group" style="border: 1px solid #10b981; padding: 15px; margin-bottom: 10px; border-radius: 8px; background: white;">
-                            <label for="apiKeyClases">API Key de OpenRouter</label>
-                            <input type="password" id="apiKeyClases" placeholder="sk-or-v1-..." style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 4px;">
-                            <small style="color: #666; display: block; margin-top: 8px;">
-                                <i class="fas fa-info-circle"></i> Obtén tu API key gratuita en <a href="https://openrouter.ai/keys" target="_blank" style="color: #10b981;">openrouter.ai/keys</a>
-                            </small>
-                        </div>
-                    </div>
-
                     <div class="quiz-form-grid">
                         <div class="quiz-form-card">
                             <h4><i class="fas fa-info-circle"></i> Información Básica</h4>
@@ -15548,7 +15536,21 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
 
             const loadingDiv = document.createElement('div');
             loadingDiv.id = 'clasesLoadingIndicator';
-            loadingDiv.innerHTML = '<p style="color: white; text-align: center;"><i class="fas fa-spinner fa-spin"></i> Cargando contenido de clases...</p>';
+            loadingDiv.innerHTML = `
+                <div style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0, 0, 0, 0.6); display: flex; align-items: center; justify-content: center; z-index: 99999; font-family: sans-serif;">
+                    <div style="background: white; padding: 2.5rem; border-radius: 20px; text-align: center; box-shadow: 0 20px 60px rgba(0,0,0,0.3); max-width: 400px; width: 90%;">
+                        <div style="animation: pulse 2s infinite;">
+                            <i class="fas fa-brain" style="font-size: 3.5rem; color: #0a2463;"></i>
+                        </div>
+                        <p style="margin-top: 1.5rem; font-size: 1.2rem; color: #1e3a8a; font-weight: 600;">Generando cuestionario...</p>
+                        <p style="margin-top: 0.5rem; color: #64748b; font-size: 0.95rem;">Esto puede tomar unos segundos</p>
+                        <div style="margin-top: 1.5rem; background: #e2e8f0; border-radius: 10px; height: 8px; overflow: hidden;">
+                            <div id="loadingProgress" style="width: 0%; height: 100%; background: #0a2463; transition: width 0.3s ease;"></div>
+                        </div>
+                        <p id="loadingText" style="margin-top: 0.75rem; color: #64748b; font-size: 0.85rem;">Preparando...</p>
+                    </div>
+                </div>
+            `;
             document.body.appendChild(loadingDiv);
 
             let todasLasPreguntas = [];
@@ -16184,11 +16186,6 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                 btnManual.style.color = '#667eea';
                 btnIA.style.background = '#10b981';
                 btnIA.style.color = 'white';
-                // Auto-rellenar API key si ya está configurada
-                getAdminApiKey().then(k => {
-                    const campo = document.getElementById('apiKeyClases');
-                    if (campo && !campo.value && k) campo.value = k;
-                });
             }
         }
 
@@ -16217,21 +16214,17 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
             }
         }
 
-        // Helper: obtiene la API key de OpenRouter (campo > localStorage > Firebase)
+        // Helper: obtiene la API key de OpenRouter desde Firebase (o localStorage)
         async function getAdminApiKey() {
-            // 1. Campo visible en la página
-            let apiKey = document.getElementById('apiKeyClases')?.value?.trim() || '';
+            // 1. localStorage
+            let apiKey = localStorage.getItem('openrouter_api_key') || '';
             if (apiKey && apiKey.startsWith('sk-or-v1-')) return apiKey;
 
             // 2. Campo de cuestionarios
             apiKey = document.getElementById('openaiApiKey')?.value?.trim() || '';
             if (apiKey && apiKey.startsWith('sk-or-v1-')) return apiKey;
 
-            // 3. localStorage
-            apiKey = localStorage.getItem('openrouter_api_key') || '';
-            if (apiKey && apiKey.startsWith('sk-or-v1-')) return apiKey;
-
-            // 4. Firebase
+            // 3. Firebase
             try {
                 if (window.db && window.getDoc && window.doc) {
                     const configDoc = await window.getDoc(window.doc(window.db, 'config', 'openrouter'));
@@ -16239,11 +16232,7 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                     if (docExists) {
                         apiKey = configDoc.data()?.apiKey || '';
                         if (apiKey && apiKey.startsWith('sk-or-v1-')) {
-                            // Guardar en localStorage para la próxima vez
                             localStorage.setItem('openrouter_api_key', apiKey);
-                            // Auto-rellenar el campo para que el admin lo vea
-                            const campoApiKey = document.getElementById('apiKeyClases');
-                            if (campoApiKey && !campoApiKey.value) campoApiKey.value = apiKey;
                             return apiKey;
                         }
                     }
