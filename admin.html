@@ -15574,11 +15574,21 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                         preguntasClase = preguntasClase.slice(0, numPreguntasParaEstaClase);
                     }
 
-                    preguntasClase = preguntasClase.map(p => ({
-                        ...p,
-                        claseFuente: title,
-                        claseId: claseId
-                    }));
+                    preguntasClase = preguntasClase.map(p => {
+                        const normalized = {
+                            ...p,
+                            claseFuente: title,
+                            claseId: claseId
+                        };
+                        if (!Array.isArray(normalized.opciones)) normalized.opciones = [];
+                        if (!Array.isArray(normalized.respuestas)) normalized.respuestas = [];
+                        if (!Array.isArray(normalized.pares)) normalized.pares = [];
+                        if (!Array.isArray(normalized.ordenCorrecto)) normalized.ordenCorrecto = [];
+                        if (!Array.isArray(normalized.items)) normalized.items = [];
+                        if (!Array.isArray(normalized.categorias)) normalized.categorias = [];
+                        if (!Array.isArray(normalized.elementos)) normalized.elementos = [];
+                        return normalized;
+                    });
 
                     todasLasPreguntas = todasLasPreguntas.concat(preguntasClase);
                     clasesProcesadas++;
@@ -15645,6 +15655,17 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                             if (preguntasAdicionales.length > necesarias) {
                                 preguntasAdicionales = preguntasAdicionales.slice(0, necesarias);
                             }
+                            preguntasAdicionales = preguntasAdicionales.map(p => {
+                                const normalized = { ...p };
+                                if (!Array.isArray(normalized.opciones)) normalized.opciones = [];
+                                if (!Array.isArray(normalized.respuestas)) normalized.respuestas = [];
+                                if (!Array.isArray(normalized.pares)) normalized.pares = [];
+                                if (!Array.isArray(normalized.ordenCorrecto)) normalized.ordenCorrecto = [];
+                                if (!Array.isArray(normalized.items)) normalized.items = [];
+                                if (!Array.isArray(normalized.categorias)) normalized.categorias = [];
+                                if (!Array.isArray(normalized.elementos)) normalized.elementos = [];
+                                return normalized;
+                            });
                             todasLasPreguntas = todasLasPreguntas.concat(preguntasAdicionales);
                             console.log('✅ ' + preguntasAdicionales.length + ' preguntas adicionales generadas');
                         }
@@ -15668,13 +15689,6 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
             // HTML de cada pregunta con checkbox y opciones de edición
             let preguntasHtml = todasLasPreguntas.map((p, i) => {
                 let contenidoHtml = '';
-                const categorias = Array.isArray(p.categorias) ? p.categorias : [];
-                const elementos = Array.isArray(p.elementos) ? p.elementos : [];
-                const opciones = Array.isArray(p.opciones) ? p.opciones : [];
-                const respuestas = Array.isArray(p.respuestas) ? p.respuestas : [];
-                const pares = Array.isArray(p.pares) ? p.pares : [];
-                const ordenCorrecto = Array.isArray(p.ordenCorrecto) ? p.ordenCorrecto : [];
-                const items = Array.isArray(p.items) ? p.items : [];
                 
                 switch(p.tipo) {
                     case 'quiz':
@@ -15682,7 +15696,7 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                             <div style="background:#f0fdf4; padding:0.75rem; border-radius:8px; border-left:3px solid #10b981;">
                                 <p style="color:#166534; font-size:0.9rem; margin-bottom:0.5rem;"><strong>Opciones:</strong></p>
                                 <ol style="margin:0; padding-left:1.5rem; color:#166534;">
-                                    ${opciones.map((opt, idx) => `
+                                    ${(p.opciones || []).map((opt, idx) => `
                                         <li style="margin-bottom:0.25rem;">${opt}${idx === p.respuestaCorrecta ? ' <strong style="color:#dc2626;">(CORRECTA)</strong>' : ''}</li>
                                     `).join('')}
                                 </ol>
@@ -15702,7 +15716,7 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                                 <p style="margin-bottom:0.5rem; color:#166534; font-size:0.9rem;"><strong>Texto con espacios:</strong></p>
                                 <p style="margin:0; color:#166534; font-style:italic;">${p.texto}</p>
                                 <p style="margin-top:0.5rem; color:#166534; font-size:0.9rem;"><strong>Respuestas correctas:</strong></p>
-                                <p style="margin:0; color:#166534;">${respuestas.join(' | ')}</p>
+                                <p style="margin:0; color:#166534;">${(p.respuestas || []).join(' | ')}</p>
                             </div>
                         `;
                         break;
@@ -15711,7 +15725,7 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                             <div style="background:#f0fdf4; padding:0.75rem; border-radius:8px; border-left:3px solid #10b981;">
                                 <p style="color:#166534; font-size:0.9rem; margin-bottom:0.5rem;"><strong>Pares para relacionar:</strong></p>
                                 <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.5rem;">
-                                    ${pares.map((par, idx) => `
+                                    ${(p.pares || []).map((par, idx) => `
                                         <div style="background:white; padding:0.5rem; border-radius:4px; border:1px solid #d1d5db;">
                                             <strong style="color:#166534; font-size:0.85rem;">${par.izquierda}</strong>
                                         </div>
@@ -15727,11 +15741,11 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                         contenidoHtml = `
                             <div style="background:#f0fdf4; padding:0.75rem; border-radius:8px; border-left:3px solid #10b981;">
                                 <p style="color:#166534; font-size:0.9rem; margin-bottom:0.5rem;"><strong>Categorías:</strong></p>
-                                ${categorias.map(cat => `
+                                ${(p.categorias || []).map(cat => `
                                     <div style="margin-bottom:0.5rem;">
                                         <strong style="color:#166534; font-size:0.85rem;">${cat}</strong>
                                         <div style="margin-top:0.25rem; display:flex; flex-wrap:wrap; gap:0.25rem;">
-                                            ${elementos.filter(el => el.categoria === cat).map(el => `
+                                            ${(p.elementos || []).filter(el => el.categoria === cat).map(el => `
                                                 <span style="background:#dbeafe; color:#1e40af; padding:0.25rem 0.5rem; border-radius:4px; font-size:0.8rem;">${el.texto}</span>
                                             `).join('')}
                                         </div>
@@ -15745,8 +15759,8 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                             <div style="background:#f0fdf4; padding:0.75rem; border-radius:8px; border-left:3px solid #10b981;">
                                 <p style="color:#166534; font-size:0.9rem; margin-bottom:0.5rem;"><strong>Orden correcto:</strong></p>
                                 <ol style="margin:0; padding-left:1.5rem; color:#166534;">
-                                    ${ordenCorrecto.map(idx => `
-                                        <li style="margin-bottom:0.25rem;">${items[idx] || 'Elemento ' + idx}</li>
+                                    ${(p.ordenCorrecto || []).map(idx => `
+                                        <li style="margin-bottom:0.25rem;">${(p.items || [])[idx] || 'Elemento ' + idx}</li>
                                     `).join('')}
                                 </ol>
                             </div>
@@ -15788,7 +15802,6 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                         </span>
                         <div class="pregunta-texto" style="font-size:1.05rem; font-weight:600; color:#1e293b; margin-bottom:1rem;">${i + 1}. ${p.pregunta}</div>
                         ${contenidoHtml}
-                        ${p.claseFuente ? `<div style="margin-top: 0.5rem; font-size: 0.8rem; color: #64748b;"><i class="fas fa-book"></i> Fuente: ${p.claseFuente}</div>` : ''}
                         <div style="margin-top: 1rem; padding: 0.75rem; background: #f0fdf4; border-radius: 8px; border-left: 3px solid #10b981;">
                             <strong style="color: #166534;"><i class="fas fa-lightbulb"></i> Explicación:</strong>
                             <p style="margin: 0.5rem 0 0 0; color: #166534;">${p.explicacion}</p>
@@ -15799,9 +15812,9 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
             
             previewDiv.innerHTML = `
                 <div style="margin-bottom: 1.5rem;">
-                    <h3 style="color: #0a2463; margin-bottom: 1rem;"><i class="fas fa-check-circle" style="color: #10b981;"></i> ${todasLasPreguntas.length} Preguntas Generadas (${numPreguntasTotal} solicitadas)</h3>
+                    <h3 style="color: #0a2463; margin-bottom: 1rem;"><i class="fas fa-check-circle" style="color: #10b981;"></i> ${todasLasPreguntas.length} Preguntas Generadas</h3>
                     <div style="background: #f0fdf4; border: 2px solid #10b981; border-radius: 8px; padding: 1rem; margin-bottom: 1.5rem;">
-                        <p style="margin: 0; color: #166534;"><strong>💡 Distribución:</strong> ${preguntasPorClase} preguntas por clase ${preguntasRestantes > 0 ? `+ ${preguntasRestantes} clase(s) con 1 pregunta extra` : ''} | Total: ${todasLasPreguntas.length} preguntas de ${numClases} clases</p>
+                        <p style="margin: 0; color: #166534;"><strong>💡 Consejo:</strong> Revisa cada pregunta, desselecciona las que no quieras incluir, y luego presiona "Guardar Cuestionario Automático"</p>
                     </div>
                     <div style="margin-bottom: 1rem; display: flex; gap: 0.5rem;">
                         <button onclick="seleccionarTodasPreguntasCuestionario()" style="padding: 0.5rem 1rem; background: #10b981; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600;">
@@ -15823,9 +15836,17 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
             // Mostrar preguntas usando la función mejorada con diseño moderno
             mostrarPreviewPreguntas(todasLasPreguntas);
             
-            alert('✅ ' + todasLasPreguntas.length + ' preguntas generadas exitosamente de ' + numClases + ' clases.');
+            alert('✅ ' + todasLasPreguntas.length + ' preguntas generadas exitosamente.');
         }
 
+        // Función auxiliar para mezclar array (Fisher-Yates)
+        function shuffleArray(array) {
+            for (let i = array.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [array[i], array[j]] = [array[j], array[i]];
+            }
+            return array;
+        }
         // Función auxiliar para mezclar array (Fisher-Yates)
         function shuffleArray(array) {
             for (let i = array.length - 1; i > 0; i--) {
