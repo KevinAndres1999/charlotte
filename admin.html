@@ -15668,6 +15668,8 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
             // HTML de cada pregunta con checkbox y opciones de edición
             let preguntasHtml = todasLasPreguntas.map((p, i) => {
                 let contenidoHtml = '';
+                const categorias = Array.isArray(p.categorias) ? p.categorias : [];
+                const elementos = Array.isArray(p.elementos) ? p.elementos : [];
                 
                 switch(p.tipo) {
                     case 'quiz':
@@ -15720,11 +15722,11 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                         contenidoHtml = `
                             <div style="background:#f0fdf4; padding:0.75rem; border-radius:8px; border-left:3px solid #10b981;">
                                 <p style="color:#166534; font-size:0.9rem; margin-bottom:0.5rem;"><strong>Categorías:</strong></p>
-                                ${(p.categorias || []).map(cat => `
+                                ${categorias.map(cat => `
                                     <div style="margin-bottom:0.5rem;">
                                         <strong style="color:#166534; font-size:0.85rem;">${cat}</strong>
                                         <div style="margin-top:0.25rem; display:flex; flex-wrap:wrap; gap:0.25rem;">
-                                            ${(p.elementos || []).filter(el => el.categoria === cat).map(el => `
+                                            ${elementos.filter(el => el.categoria === cat).map(el => `
                                                 <span style="background:#dbeafe; color:#1e40af; padding:0.25rem 0.5rem; border-radius:4px; font-size:0.8rem;">${el.texto}</span>
                                             `).join('')}
                                         </div>
