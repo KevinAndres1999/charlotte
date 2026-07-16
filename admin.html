@@ -15476,384 +15476,357 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                 return;
             }
 
-            // Mostrar loading
+            const numClases = checkboxes.length;
+            const numPreguntasTotal = parseInt(document.getElementById('cuestionarioAutoNumPreguntas').value);
+            
+            if (isNaN(numPreguntasTotal) || numPreguntasTotal < 1) {
+                alert('Por favor, ingresa un número válido de preguntas');
+                return;
+            }
+
+            const apiKey = localStorage.getItem('openrouter_api_key') || '';
+            if (!apiKey || !apiKey.startsWith('sk-or-v1-')) {
+                alert('No se encontró una API Key de OpenRouter configurada. Ve a la sección de Configuración y guarda tu API key.');
+                return;
+            }
+
+            const preguntasPorClase = Math.floor(numPreguntasTotal / numClases);
+            const preguntasRestantes = numPreguntasTotal % numClases;
+            console.log('📊 Distribución: ' + numPreguntasTotal + ' preguntas entre ' + numClases + ' clases = ' + preguntasPorClase + ' por clase + ' + preguntasRestantes + ' extras');
+
             const loadingDiv = document.createElement('div');
             loadingDiv.id = 'clasesLoadingIndicator';
             loadingDiv.innerHTML = '<p style="color: white; text-align: center;"><i class="fas fa-spinner fa-spin"></i> Cargando contenido de clases...</p>';
             document.body.appendChild(loadingDiv);
 
-            try {
-                // Combinar contenido COMPLETO de todas las clases seleccionadas
-                let combinedContent = '';
-                
-                for (let index = 0; index < checkboxes.length; index++) {
-                    const checkbox = checkboxes[index];
-                    const claseId = checkbox.dataset.claseId;
-                    
-                    if (!claseId) {
-                        console.error('No se encontró ID de clase para checkbox:', checkbox);
+            let todasLasPreguntas = [];
+            let clasesProcesadas = 0;
+
+            for (let index = 0; index < checkboxes.length; index++) {
+                const checkbox = checkboxes[index];
+                const claseId = checkbox.dataset.claseId;
+                const numPreguntasParaEstaClase = preguntasPorClase + (index < preguntasRestantes ? 1 : 0);
+
+                if (!claseId) {
+                    console.error('No se encontró ID de clase para checkbox:', checkbox);
+                    continue;
+                }
+
+                console.log('📝 Clase ' + (index + 1) + '/' + numClases + ': ' + claseId + ' - Generando ' + numPreguntasParaEstaClase + ' preguntas');
+
+                try {
+                    const claseData = await obtenerContenidoClase(claseId);
+                    if (!claseData) {
+                        console.warn('No se pudo obtener datos de la clase ' + claseId);
                         continue;
                     }
-                    
-                    console.log(`Obteniendo contenido completo de clase ${index + 1}/${checkboxes.length}: ${claseId}`);
-                    
-                    try {
-                        // Obtener contenido COMPLETO de la clase desde Firestore
-                        const claseData = await obtenerContenidoClase(claseId);
-                        
-                        if (!claseData) {
-                            console.warn(`No se pudo obtener datos de la clase ${claseId}`);
-                            continue;
-                        }
-                        
-                        const title = claseData.titulo || claseData.nombre || claseData.title || 'Sin título';
-                        const contenido = claseData.contenido || claseData.content || claseData.descripcion || claseData.description || '';
-                        const materiales = claseData.materiales || claseData.materials || [];
-                        
-                        combinedContent += `\n=== CLASE ${index + 1}: ${title} ===\n`;
-                        combinedContent += contenido;
-                        
-                        // Incluir materiales si existen
-                        if (Array.isArray(materiales) && materiales.length > 0) {
-                            combinedContent += '\n\nMATERIALES:\n';
-                            materiales.forEach(material => {
-                                const matName = material.nombre || material.name || 'Sin nombre';
-                                const matDesc = material.descripcion || material.contenido || material.description || material.content || '';
-                                combinedContent += `- ${matName}: ${matDesc}\n`;
-                            });
-                        }
-                        
-                        console.log(`✅ Clase ${index + 1} cargada: ${contenido.length} caracteres`);
-                    } catch (claseError) {
-                        console.error('Error obteniendo contenido de clase:', claseError);
+
+                    const title = claseData.titulo || claseData.nombre || claseData.title || 'Sin título';
+                    const contenido = claseData.contenido || claseData.content || claseData.descripcion || claseData.description || '';
+                    const materiales = claseData.materiales || claseData.materials || [];
+                    let contenidoClase = '\n=== CLASE: ' + title + ' ===\n';
+                    contenidoClase += contenido;
+
+                    if (Array.isArray(materiales) && materiales.length > 0) {
+                        contenidoClase += '\n\nMATERIALES:\n';
+                        materiales.forEach(material => {
+                            const matName = material.nombre || material.name || 'Sin nombre';
+                            const matDesc = material.descripcion || material.contenido || material.description || material.content || '';
+                            contenidoClase += '- ' + matName + ': ' + matDesc + '\n';
+                        });
                     }
-                }
 
-                if (combinedContent.trim().length === 0) {
-                    alert('No se pudo extraer contenido de las clases seleccionadas');
-                    if (loadingDiv.parentNode) loadingDiv.parentNode.removeChild(loadingDiv);
-                    return;
-                }
+                    const contenidoLimpio = stripHtml(contenidoClase);
+                    if (contenidoLimpio.trim().length < 50) {
+                        console.warn('Clase ' + title + ' tiene muy poco contenido, saltando');
+                        continue;
+                    }
 
-                console.log(`✅ Contenido total combinado: ${combinedContent.length} caracteres`);
+                    const promptClase = 'Eres un experto pedagogo. Analiza el siguiente contenido de la clase "' + title + '" y genera EXACTAMENTE ' + numPreguntasParaEstaClase + ' preguntas de cuestionario interactivo para evaluar el aprendizaje del estudiante.\n\nCONTENIDO DE LA CLASE:\n' + contenidoLimpio.substring(0, 6000) + '\n\nGENERA un cuestionario con EXACTAMENTE ' + numPreguntasParaEstaClase + ' preguntas en formato JSON (array). Cada pregunta debe tener: tipo, pregunta, y los campos correspondientes según el tipo (opciones/respuestaCorrecta para quiz, respuestaCorrecta para verdadero_falso, items/ordenCorrecto para ordenar, texto/respuestas para completar, pares para relacionar, categorias/elementos para clasificar, rubrica/longitudMinima para escritura_libre). Responde SOLO con JSON válido.';
 
-                // Obtener el número de preguntas del campo de clases
-                const numPreguntasDesdeClases = parseInt(document.getElementById('cuestionarioAutoNumPreguntas').value);
-                
-                if (isNaN(numPreguntasDesdeClases) || numPreguntasDesdeClases < 1) {
-                    alert('Por favor, ingresa un número válido de preguntas');
-                    if (loadingDiv.parentNode) loadingDiv.parentNode.removeChild(loadingDiv);
-                    return;
-                }
+                    const { data } = await callOpenRouterWithFallback(
+                        apiKey,
+                        [
+                            { role: 'system', content: 'Eres un experto pedagogo especializado en crear cuestionarios educativos. Siempre respondes en JSON válido y completo, nunca cortes respuestas.' },
+                            { role: 'user', content: promptClase }
+                        ],
+                        6000,
+                        0.7
+                    );
 
-                // Obtener API key desde localStorage
-                const apiKey = localStorage.getItem('openrouter_api_key') || '';
-                if (!apiKey || !apiKey.startsWith('sk-or-v1-')) {
-                    alert('No se encontró una API Key de OpenRouter configurada. Ve a la sección de Configuración y guarda tu API key.');
-                    if (loadingDiv.parentNode) loadingDiv.parentNode.removeChild(loadingDiv);
-                    return;
-                }
-
-                // Limpiar HTML igual que actividades
-                const contenidoLimpio = stripHtml(combinedContent);
-
-                // CREAR PROMPT EXACTAMENTE COMO LO HACE ACTIVIDADES
-                const prompt = `Eres un experto pedagogo. Analiza el siguiente contenido de clases y genera EXACTAMENTE ${numPreguntasDesdeClases} preguntas de cuestionario interactivo para evaluar el aprendizaje del estudiante.
-
-CONTENIDO DE LAS CLASES:
-${contenidoLimpio.substring(0, 8000)}
-
-GENERA un cuestionario con EXACTAMENTE ${numPreguntasDesdeClases} preguntas usando este formato JSON:
-[
-    {
-        "tipo": "quiz",
-        "pregunta": "¿Pregunta de selección múltiple?",
-        "opciones": ["Opción A", "Opción B", "Opción C", "Opción D"],
-        "respuestaCorrecta": 0,
-        "explicacion": "Explicación de por qué esta es la respuesta correcta"
-    },
-    {
-        "tipo": "verdadero_falso",
-        "pregunta": "Afirmación para evaluar si es verdadero o falso",
-        "respuestaCorrecta": true,
-        "explicacion": "Explicación de por qué es verdadero o falso"
-    },
-    {
-        "tipo": "ordenar",
-        "pregunta": "Ordena los siguientes pasos/elementos correctamente:",
-        "items": ["Paso 1", "Paso 2", "Paso 3", "Paso 4"],
-        "ordenCorrecto": [0, 1, 2, 3],
-        "explicacion": "Explicación del orden correcto"
-    },
-    {
-        "tipo": "completar",
-        "pregunta": "Completa los espacios en blanco:",
-        "texto": "El [BLANK] es importante para [BLANK] porque mejora [BLANK].",
-        "respuestas": ["concepto1", "concepto2", "concepto3"],
-        "explicacion": "Explicación de las respuestas correctas"
-    },
-    {
-        "tipo": "relacionar",
-        "pregunta": "Relaciona cada término con su definición:",
-        "pares": [
-            {"izquierda": "Término 1", "derecha": "Definición 1"},
-            {"izquierda": "Término 2", "derecha": "Definición 2"},
-            {"izquierda": "Término 3", "derecha": "Definición 3"},
-            {"izquierda": "Término 4", "derecha": "Definición 4"}
-        ],
-        "explicacion": "Explicación de las relaciones correctas"
-    },
-    {
-        "tipo": "clasificar",
-        "pregunta": "Clasifica cada elemento en la categoría correcta:",
-        "categorias": ["Categoría A", "Categoría B"],
-        "elementos": [
-            {"texto": "Elemento 1", "categoria": "Categoría A"},
-            {"texto": "Elemento 2", "categoria": "Categoría B"},
-            {"texto": "Elemento 3", "categoria": "Categoría A"},
-            {"texto": "Elemento 4", "categoria": "Categoría B"}
-        ],
-        "explicacion": "Explicación de los criterios de clasificación"
-    },
-    {
-        "tipo": "escritura_libre",
-        "pregunta": "Pregunta o tema sobre el que el estudiante debe escribir:",
-        "rubrica": "Criterios de evaluación: 1) Menciona los conceptos clave (40%), 2) Explica con sus propias palabras (40%), 3) Da un ejemplo práctico (20%)",
-        "longitudMinima": 80,
-        "explicacion": "Explicación de lo que se espera en la respuesta"
-    }
-]
-
-REGLAS IMPORTANTES:
-1. Genera EXACTAMENTE ${numPreguntasDesdeClases} preguntas (verifica contando antes de enviar)
-2. Usa al menos 4 tipos diferentes de los disponibles
-3. Para "quiz": respuestaCorrecta es el índice (0-3), genera exactamente 4 opciones
-4. Para "verdadero_falso": respuestaCorrecta es true o false
-5. Para "ordenar": items es array desordenado, ordenCorrecto son índices en orden correcto
-6. Para "completar": [BLANK] marca espacios, respuestas es array en orden
-7. Para "relacionar": genera 4-6 pares únicos
-8. Para "clasificar": 2-3 categorías con 3+ elementos cada una
-9. Para "escritura_libre": rúbrica clara con porcentajes que sumen 100%
-10. Cada pregunta DEBE tener explicacion detallada
-11. Basa todas las preguntas en el contenido proporcionado
-12. Responde ÚNICAMENTE con JSON válido en un array, sin texto antes ni después`;
-
-                console.log('Llamando a OpenRouter directamente (como actividades)');
-
-                // LLAMAR DIRECTAMENTE A OPENROUTER COMO LO HACE ACTIVIDADES
-                const { data, model } = await callOpenRouterWithFallback(
-                    apiKey,
-                    [
-                        {
-                            role: 'system',
-                            content: 'Eres un experto pedagogo especializado en crear cuestionarios educativos. Siempre respondes en JSON válido y completo, nunca cortes respuestas.'
-                        },
-                        {
-                            role: 'user',
-                            content: prompt
-                        }
-                    ],
-                    8000,  // maxTokens
-                    0.7    // temperature
-                );
-
-                console.log('✅ Respuesta de OpenRouter (modelo: ' + model + ')');
-
-                // Procesar respuesta IGUAL QUE ACTIVIDADES
-                let generatedText = '';
-                if (data.choices && data.choices[0]?.message?.content) {
-                    generatedText = data.choices[0].message.content;
-                } else {
-                    throw new Error('Respuesta inválida de OpenRouter');
-                }
-
-                // Extraer JSON de la respuesta
-                generatedText = generatedText.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim();
-                
-                let preguntas = extractValidJSON(generatedText);
-
-                if (!preguntas) {
-                    throw new Error('No se pudo extraer ningún JSON válido de la respuesta');
-                }
-
-                if (!Array.isArray(preguntas)) {
-                    if (typeof preguntas === 'object' && preguntas.preguntas) {
-                        preguntas = preguntas.preguntas;
+                    let generatedText = '';
+                    if (data.choices && data.choices[0]?.message?.content) {
+                        generatedText = data.choices[0].message.content;
                     } else {
-                        throw new Error('La respuesta no contiene un array de preguntas válido');
+                        console.warn('Respuesta inválida de OpenRouter para clase ' + title);
+                        continue;
                     }
+
+                    generatedText = generatedText.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim();
+                    let preguntasClase = extractValidJSON(generatedText);
+
+                    if (!preguntasClase || !Array.isArray(preguntasClase) || preguntasClase.length === 0) {
+                        console.warn('No se pudieron extraer preguntas válidas para clase ' + title);
+                        continue;
+                    }
+
+                    if (preguntasClase.length > numPreguntasParaEstaClase) {
+                        preguntasClase = preguntasClase.slice(0, numPreguntasParaEstaClase);
+                    }
+
+                    preguntasClase = preguntasClase.map(p => ({
+                        ...p,
+                        claseFuente: title,
+                        claseId: claseId
+                    }));
+
+                    todasLasPreguntas = todasLasPreguntas.concat(preguntasClase);
+                    clasesProcesadas++;
+
+                    console.log('✅ Clase ' + title + ': ' + preguntasClase.length + ' preguntas generadas');
+                    if (loadingDiv.querySelector('p')) {
+                        loadingDiv.querySelector('p').textContent = '<i class="fas fa-spinner fa-spin"></i> Procesando clase ' + clasesProcesadas + '/' + numClases + '...';
+                    }
+                } catch (claseError) {
+                    console.error('Error procesando clase ' + claseId + ':', claseError);
+                    continue;
                 }
+            }
 
-                if (!Array.isArray(preguntas) || preguntas.length === 0) {
-                    throw new Error('La IA no generó preguntas válidas');
+            if (todasLasPreguntas.length === 0) {
+                alert('No se pudieron generar preguntas para ninguna de las clases seleccionadas');
+                if (loadingDiv.parentNode) loadingDiv.parentNode.removeChild(loadingDiv);
+                return;
+            }
+
+            if (todasLasPreguntas.length < numPreguntasTotal) {
+                const faltantes = numPreguntasTotal - todasLasPreguntas.length;
+                console.log('⚠️ Faltan ' + faltantes + ' preguntas, generando adicionales...');
+                try {
+                    let contenidoRespaldo = '';
+                    const checkboxesConDatos = Array.from(checkboxes).filter(cb => {
+                        const claseId = cb.dataset.claseId;
+                        return todasLasPreguntas.some(p => p.claseId === claseId);
+                    });
+                    for (const checkbox of checkboxesConDatos) {
+                        const claseId = checkbox.dataset.claseId;
+                        const claseData = await obtenerContenidoClase(claseId);
+                        if (claseData) {
+                            const title = claseData.titulo || claseData.nombre || 'Sin título';
+                            const contenido = claseData.contenido || claseData.content || '';
+                            contenidoRespaldo += '\n=== ' + title + ' ===\n' + contenido + '\n';
+                        }
+                    }
+
+                    if (contenidoRespaldo.trim().length > 0) {
+                        const contenidoLimpio = stripHtml(contenidoRespaldo);
+                        const promptFaltantes = 'Eres un experto pedagogo. Basándote en el siguiente contenido combinado de clases, genera EXACTAMENTE ' + faltantes + ' preguntas adicionales de cuestionario interactivo.\n\nCONTENIDO:\n' + contenidoLimpio.substring(0, 6000) + '\n\nGENERA exactamente ' + faltantes + ' preguntas en formato JSON (array de objetos con tipo, pregunta, opciones/items según corresponda, respuestaCorrecta, explicacion). Responde SOLO con JSON válido.';
+
+                        const { data } = await callOpenRouterWithFallback(
+                            apiKey,
+                            [
+                                { role: 'system', content: 'Eres un experto pedagogo especializado en crear cuestionarios educativos. Siempre respondes en JSON válido y completo.' },
+                                { role: 'user', content: promptFaltantes }
+                            ],
+                            4000,
+                            0.7
+                        );
+
+                        let generatedText = '';
+                        if (data.choices && data.choices[0]?.message?.content) {
+                            generatedText = data.choices[0].message.content;
+                        }
+
+                        generatedText = generatedText.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim();
+                        let preguntasAdicionales = extractValidJSON(generatedText);
+
+                        if (preguntasAdicionales && Array.isArray(preguntasAdicionales) && preguntasAdicionales.length > 0) {
+                            const necesarias = numPreguntasTotal - todasLasPreguntas.length;
+                            if (preguntasAdicionales.length > necesarias) {
+                                preguntasAdicionales = preguntasAdicionales.slice(0, necesarias);
+                            }
+                            todasLasPreguntas = todasLasPreguntas.concat(preguntasAdicionales);
+                            console.log('✅ ' + preguntasAdicionales.length + ' preguntas adicionales generadas');
+                        }
+                    }
+                } catch (error) {
+                    console.error('Error generando preguntas adicionales:', error);
                 }
+            }
 
-                console.log(`✅ ${preguntas.length} preguntas generadas`);
+            if (todasLasPreguntas.length > numPreguntasTotal) {
+                console.log('⚠️ Recortando de ' + todasLasPreguntas.length + ' a ' + numPreguntasTotal + ' preguntas');
+                todasLasPreguntas = todasLasPreguntas.slice(0, numPreguntasTotal);
+            }
 
-                // Mostrar preguntas en el preview (igual que actividades)
-                const previewDiv = document.getElementById('autoQuestionsPreview');
+            shuffleArray(todasLasPreguntas);
+            console.log('✅ Total preguntas generadas: ' + todasLasPreguntas.length + ' de ' + numPreguntasTotal + ' solicitadas');
+
+            // Mostrar preguntas en el preview
+            const previewDiv = document.getElementById('autoQuestionsPreview');
+            
+            // HTML de cada pregunta con checkbox y opciones de edición
+            let preguntasHtml = todasLasPreguntas.map((p, i) => {
+                let contenidoHtml = '';
                 
-                // HTML de cada pregunta con checkbox y opciones de edición
-                let preguntasHtml = preguntas.map((p, i) => {
-                    let contenidoHtml = '';
-                    
-                    switch(p.tipo) {
-                        case 'quiz':
-                            contenidoHtml = `
-                                <div style="background:#f0fdf4; padding:0.75rem; border-radius:8px; border-left:3px solid #10b981;">
-                                    <p style="color:#166534; font-size:0.9rem; margin-bottom:0.5rem;"><strong>Opciones:</strong></p>
-                                    <ol style="margin:0; padding-left:1.5rem; color:#166534;">
-                                        ${(p.opciones || []).map((opt, idx) => `
-                                            <li style="margin-bottom:0.25rem;">${opt}${idx === p.respuestaCorrecta ? ' <strong style="color:#dc2626;">(CORRECTA)</strong>' : ''}</li>
-                                        `).join('')}
-                                    </ol>
-                                </div>
-                            `;
-                            break;
-                        case 'verdadero_falso':
-                            contenidoHtml = `
-                                <div style="background:#f0fdf4; padding:0.75rem; border-radius:8px; border-left:3px solid #10b981;">
-                                    <p style="margin:0; color:#166534; font-weight:600;">Respuesta Correcta: <span style="color:#dc2626;">${p.respuestaCorrecta ? 'VERDADERO' : 'FALSO'}</span></p>
-                                </div>
-                            `;
-                            break;
-                        case 'completar':
-                            contenidoHtml = `
-                                <div style="background:#f0fdf4; padding:0.75rem; border-radius:8px; border-left:3px solid #10b981;">
-                                    <p style="margin-bottom:0.5rem; color:#166534; font-size:0.9rem;"><strong>Texto con espacios:</strong></p>
-                                    <p style="margin:0; color:#166534; font-style:italic;">${p.texto}</p>
-                                    <p style="margin-top:0.5rem; color:#166534; font-size:0.9rem;"><strong>Respuestas correctas:</strong></p>
-                                    <p style="margin:0; color:#166534;">${(p.respuestas || []).join(' | ')}</p>
-                                </div>
-                            `;
-                            break;
-                        case 'relacionar':
-                            contenidoHtml = `
-                                <div style="background:#f0fdf4; padding:0.75rem; border-radius:8px; border-left:3px solid #10b981;">
-                                    <p style="color:#166534; font-size:0.9rem; margin-bottom:0.5rem;"><strong>Pares para relacionar:</strong></p>
-                                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.5rem;">
-                                        ${(p.pares || []).map((par, idx) => `
-                                            <div style="background:white; padding:0.5rem; border-radius:4px; border:1px solid #d1d5db;">
-                                                <strong style="color:#166534; font-size:0.85rem;">${par.izquierda}</strong>
-                                            </div>
-                                            <div style="background:white; padding:0.5rem; border-radius:4px; border:1px solid #d1d5db;">
-                                                <strong style="color:#166534; font-size:0.85rem;">${par.derecha}</strong>
-                                            </div>
-                                        `).join('')}
-                                    </div>
-                                </div>
-                            `;
-                            break;
-                        case 'clasificar':
-                            contenidoHtml = `
-                                <div style="background:#f0fdf4; padding:0.75rem; border-radius:8px; border-left:3px solid #10b981;">
-                                    <p style="color:#166534; font-size:0.9rem; margin-bottom:0.5rem;"><strong>Categorías:</strong></p>
-                                    ${(p.categorias || []).map(cat => `
-                                        <div style="margin-bottom:0.5rem;">
-                                            <strong style="color:#166534; font-size:0.85rem;">${cat}</strong>
-                                            <div style="margin-top:0.25rem; display:flex; flex-wrap:wrap; gap:0.25rem;">
-                                                ${(p.elementos || []).filter(el => el.categoria === cat).map(el => `
-                                                    <span style="background:#dbeafe; color:#1e40af; padding:0.25rem 0.5rem; border-radius:4px; font-size:0.8rem;">${el.texto}</span>
-                                                `).join('')}
-                                            </div>
+                switch(p.tipo) {
+                    case 'quiz':
+                        contenidoHtml = `
+                            <div style="background:#f0fdf4; padding:0.75rem; border-radius:8px; border-left:3px solid #10b981;">
+                                <p style="color:#166534; font-size:0.9rem; margin-bottom:0.5rem;"><strong>Opciones:</strong></p>
+                                <ol style="margin:0; padding-left:1.5rem; color:#166534;">
+                                    ${(p.opciones || []).map((opt, idx) => `
+                                        <li style="margin-bottom:0.25rem;">${opt}${idx === p.respuestaCorrecta ? ' <strong style="color:#dc2626;">(CORRECTA)</strong>' : ''}</li>
+                                    `).join('')}
+                                </ol>
+                            </div>
+                        `;
+                        break;
+                    case 'verdadero_falso':
+                        contenidoHtml = `
+                            <div style="background:#f0fdf4; padding:0.75rem; border-radius:8px; border-left:3px solid #10b981;">
+                                <p style="margin:0; color:#166534; font-weight:600;">Respuesta Correcta: <span style="color:#dc2626;">${p.respuestaCorrecta ? 'VERDADERO' : 'FALSO'}</span></p>
+                            </div>
+                        `;
+                        break;
+                    case 'completar':
+                        contenidoHtml = `
+                            <div style="background:#f0fdf4; padding:0.75rem; border-radius:8px; border-left:3px solid #10b981;">
+                                <p style="margin-bottom:0.5rem; color:#166534; font-size:0.9rem;"><strong>Texto con espacios:</strong></p>
+                                <p style="margin:0; color:#166534; font-style:italic;">${p.texto}</p>
+                                <p style="margin-top:0.5rem; color:#166534; font-size:0.9rem;"><strong>Respuestas correctas:</strong></p>
+                                <p style="margin:0; color:#166534;">${(p.respuestas || []).join(' | ')}</p>
+                            </div>
+                        `;
+                        break;
+                    case 'relacionar':
+                        contenidoHtml = `
+                            <div style="background:#f0fdf4; padding:0.75rem; border-radius:8px; border-left:3px solid #10b981;">
+                                <p style="color:#166534; font-size:0.9rem; margin-bottom:0.5rem;"><strong>Pares para relacionar:</strong></p>
+                                <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.5rem;">
+                                    ${(p.pares || []).map((par, idx) => `
+                                        <div style="background:white; padding:0.5rem; border-radius:4px; border:1px solid #d1d5db;">
+                                            <strong style="color:#166534; font-size:0.85rem;">${par.izquierda}</strong>
+                                        </div>
+                                        <div style="background:white; padding:0.5rem; border-radius:4px; border:1px solid #d1d5db;">
+                                            <strong style="color:#166534; font-size:0.85rem;">${par.derecha}</strong>
                                         </div>
                                     `).join('')}
                                 </div>
-                            `;
-                            break;
-                        case 'ordenar':
-                            contenidoHtml = `
-                                <div style="background:#f0fdf4; padding:0.75rem; border-radius:8px; border-left:3px solid #10b981;">
-                                    <p style="color:#166534; font-size:0.9rem; margin-bottom:0.5rem;"><strong>Orden correcto:</strong></p>
-                                    <ol style="margin:0; padding-left:1.5rem; color:#166534;">
-                                        ${(p.ordenCorrecto || []).map(idx => `
-                                            <li style="margin-bottom:0.25rem;">${(p.items || [])[idx] || 'Elemento ' + idx}</li>
-                                        `).join('')}
-                                    </ol>
-                                </div>
-                            `;
-                            break;
-                        case 'escritura_libre':
-                            contenidoHtml = `
-                                <div style="background:#f0f9ff; padding:0.75rem; border-radius:8px; border-left:3px solid #0ea5e9;">
-                                    <p style="margin:0 0 0.5rem 0; color:#0369a1; font-size:0.9rem;"><strong><i class="fas fa-robot"></i> Rúbrica para evaluación IA:</strong></p>
-                                    <p style="margin:0; color:#0369a1; font-size:0.88rem; white-space:pre-line;">${p.rubrica}</p>
-                                    ${p.longitudMinima ? `<p style="margin:0.5rem 0 0 0; color:#0369a1; font-size:0.85rem;"><i class="fas fa-text-width"></i> Mínimo ${p.longitudMinima} palabras</p>` : ''}
-                                </div>
-                            `;
-                            break;
-                    }
-                    
-                    const tipoLabels = {
-                        'quiz': { icon: 'fa-list-ul', label: 'Selección Múltiple' },
-                        'verdadero_falso': { icon: 'fa-check-circle', label: 'Verdadero/Falso' },
-                        'ordenar': { icon: 'fa-sort', label: 'Ordenar' },
-                        'completar': { icon: 'fa-edit', label: 'Completar' },
-                        'relacionar': { icon: 'fa-arrows-alt-h', label: 'Relacionar' },
-                        'clasificar': { icon: 'fa-layer-group', label: 'Clasificar' },
-                        'escritura_libre': { icon: 'fa-robot', label: 'Escritura Libre IA' }
-                    };
-                    
-                    const tipoInfo = tipoLabels[p.tipo] || { icon: 'fa-question', label: p.tipo };
-                    
-                    return `
-                        <div class="pregunta-preview" style="position: relative; border: 2px solid #e2e8f0; border-radius: 12px; padding: 1.5rem; margin-bottom: 1.5rem; background: white;">
-                            <div style="position: absolute; top: 1rem; right: 1rem;">
-                                <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; background: #f0fdf4; padding: 0.5rem 1rem; border-radius: 8px; border: 2px solid #10b981;">
-                                    <input type="checkbox" class="pregunta-checkbox-cuestionario" data-index="${i}" checked style="width: 18px; height: 18px; cursor: pointer;">
-                                    <span style="font-weight: 600; color: #166534; font-size: 0.9rem;">Incluir</span>
-                                </label>
                             </div>
-                            <span class="pregunta-tipo-badge ${p.tipo}" style="display:inline-block; background:#f0fdf4; color:#166534; padding:0.5rem 0.75rem; border-radius:6px; font-size:0.85rem; font-weight:600; margin-bottom:0.75rem;">
-                                <i class="fas ${tipoInfo.icon}"></i> ${tipoInfo.label}
-                            </span>
-                            <div class="pregunta-texto" style="font-size:1.05rem; font-weight:600; color:#1e293b; margin-bottom:1rem;">${i + 1}. ${p.pregunta}</div>
-                            ${contenidoHtml}
-                            <div style="margin-top: 1rem; padding: 0.75rem; background: #f0fdf4; border-radius: 8px; border-left: 3px solid #10b981;">
-                                <strong style="color: #166534;"><i class="fas fa-lightbulb"></i> Explicación:</strong>
-                                <p style="margin: 0.5rem 0 0 0; color: #166534;">${p.explicacion}</p>
+                        `;
+                        break;
+                    case 'clasificar':
+                        contenidoHtml = `
+                            <div style="background:#f0fdf4; padding:0.75rem; border-radius:8px; border-left:3px solid #10b981;">
+                                <p style="color:#166534; font-size:0.9rem; margin-bottom:0.5rem;"><strong>Categorías:</strong></p>
+                                ${(p.categorias || []).map(cat => `
+                                    <div style="margin-bottom:0.5rem;">
+                                        <strong style="color:#166534; font-size:0.85rem;">${cat}</strong>
+                                        <div style="margin-top:0.25rem; display:flex; flex-wrap:wrap; gap:0.25rem;">
+                                            ${(p.elementos || []).filter(el => el.categoria === cat).map(el => `
+                                                <span style="background:#dbeafe; color:#1e40af; padding:0.25rem 0.5rem; border-radius:4px; font-size:0.8rem;">${el.texto}</span>
+                                            `).join('')}
+                                        </div>
+                                    </div>
+                                `).join('')}
                             </div>
-                        </div>
-                    `;
-                }).join('');
+                        `;
+                        break;
+                    case 'ordenar':
+                        contenidoHtml = `
+                            <div style="background:#f0fdf4; padding:0.75rem; border-radius:8px; border-left:3px solid #10b981;">
+                                <p style="color:#166534; font-size:0.9rem; margin-bottom:0.5rem;"><strong>Orden correcto:</strong></p>
+                                <ol style="margin:0; padding-left:1.5rem; color:#166534;">
+                                    ${(p.ordenCorrecto || []).map(idx => `
+                                        <li style="margin-bottom:0.25rem;">${(p.items || [])[idx] || 'Elemento ' + idx}</li>
+                                    `).join('')}
+                                </ol>
+                            </div>
+                        `;
+                        break;
+                    case 'escritura_libre':
+                        contenidoHtml = `
+                            <div style="background:#f0f9ff; padding:0.75rem; border-radius:8px; border-left:3px solid #0ea5e9;">
+                                <p style="margin:0 0 0.5rem 0; color:#0369a1; font-size:0.9rem;"><strong><i class="fas fa-robot"></i> Rúbrica para evaluación IA:</strong></p>
+                                <p style="margin:0; color:#0369a1; font-size:0.88rem; white-space:pre-line;">${p.rubrica}</p>
+                                ${p.longitudMinima ? `<p style="margin:0.5rem 0 0 0; color:#0369a1; font-size:0.85rem;"><i class="fas fa-text-width"></i> Mínimo ${p.longitudMinima} palabras</p>` : ''}
+                            </div>
+                        `;
+                        break;
+                }
                 
-                previewDiv.innerHTML = `
-                    <div style="margin-bottom: 1.5rem;">
-                        <h3 style="color: #0a2463; margin-bottom: 1rem;"><i class="fas fa-check-circle" style="color: #10b981;"></i> ${preguntas.length} Preguntas Generadas</h3>
-                        <div style="background: #f0fdf4; border: 2px solid #10b981; border-radius: 8px; padding: 1rem; margin-bottom: 1.5rem;">
-                            <p style="margin: 0; color: #166534;"><strong>💡 Consejo:</strong> Revisa cada pregunta, desselecciona las que no quieras incluir, y luego presiona "Guardar Cuestionario Automático"</p>
+                const tipoLabels = {
+                    'quiz': { icon: 'fa-list-ul', label: 'Selección Múltiple' },
+                    'verdadero_falso': { icon: 'fa-check-circle', label: 'Verdadero/Falso' },
+                    'ordenar': { icon: 'fa-sort', label: 'Ordenar' },
+                    'completar': { icon: 'fa-edit', label: 'Completar' },
+                    'relacionar': { icon: 'fa-arrows-alt-h', label: 'Relacionar' },
+                    'clasificar': { icon: 'fa-layer-group', label: 'Clasificar' },
+                    'escritura_libre': { icon: 'fa-robot', label: 'Escritura Libre IA' }
+                };
+                
+                const tipoInfo = tipoLabels[p.tipo] || { icon: 'fa-question', label: p.tipo };
+                
+                return `
+                    <div class="pregunta-preview" style="position: relative; border: 2px solid #e2e8f0; border-radius: 12px; padding: 1.5rem; margin-bottom: 1.5rem; background: white;">
+                        <div style="position: absolute; top: 1rem; right: 1rem;">
+                            <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; background: #f0fdf4; padding: 0.5rem 1rem; border-radius: 8px; border: 2px solid #10b981;">
+                                <input type="checkbox" class="pregunta-checkbox-cuestionario" data-index="${i}" checked style="width: 18px; height: 18px; cursor: pointer;">
+                                <span style="font-weight: 600; color: #166534; font-size: 0.9rem;">Incluir</span>
+                            </label>
                         </div>
-                        <div style="margin-bottom: 1rem; display: flex; gap: 0.5rem;">
-                            <button onclick="seleccionarTodasPreguntasCuestionario()" style="padding: 0.5rem 1rem; background: #10b981; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600;">
-                                <i class="fas fa-check-double"></i> Seleccionar Todas
-                            </button>
-                            <button onclick="deseleccionarTodasPreguntasCuestionario()" style="padding: 0.5rem 1rem; background: #ef4444; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600;">
-                                <i class="fas fa-times-circle"></i> Deseleccionar Todas
-                            </button>
+                        <span class="pregunta-tipo-badge ${p.tipo}" style="display:inline-block; background:#f0fdf4; color:#166534; padding:0.5rem 0.75rem; border-radius:6px; font-size:0.85rem; font-weight:600; margin-bottom:0.75rem;">
+                            <i class="fas ${tipoInfo.icon}"></i> ${tipoInfo.label}
+                        </span>
+                        <div class="pregunta-texto" style="font-size:1.05rem; font-weight:600; color:#1e293b; margin-bottom:1rem;">${i + 1}. ${p.pregunta}</div>
+                        ${contenidoHtml}
+                        ${p.claseFuente ? `<div style="margin-top: 0.5rem; font-size: 0.8rem; color: #64748b;"><i class="fas fa-book"></i> Fuente: ${p.claseFuente}</div>` : ''}
+                        <div style="margin-top: 1rem; padding: 0.75rem; background: #f0fdf4; border-radius: 8px; border-left: 3px solid #10b981;">
+                            <strong style="color: #166534;"><i class="fas fa-lightbulb"></i> Explicación:</strong>
+                            <p style="margin: 0.5rem 0 0 0; color: #166534;">${p.explicacion}</p>
                         </div>
                     </div>
-                    ${preguntasHtml}
                 `;
-                previewDiv.style.display = 'block';
+            }).join('');
+            
+            previewDiv.innerHTML = `
+                <div style="margin-bottom: 1.5rem;">
+                    <h3 style="color: #0a2463; margin-bottom: 1rem;"><i class="fas fa-check-circle" style="color: #10b981;"></i> ${todasLasPreguntas.length} Preguntas Generadas (${numPreguntasTotal} solicitadas)</h3>
+                    <div style="background: #f0fdf4; border: 2px solid #10b981; border-radius: 8px; padding: 1rem; margin-bottom: 1.5rem;">
+                        <p style="margin: 0; color: #166534;"><strong>💡 Distribución:</strong> ${preguntasPorClase} preguntas por clase ${preguntasRestantes > 0 ? `+ ${preguntasRestantes} clase(s) con 1 pregunta extra` : ''} | Total: ${todasLasPreguntas.length} preguntas de ${numClases} clases</p>
+                    </div>
+                    <div style="margin-bottom: 1rem; display: flex; gap: 0.5rem;">
+                        <button onclick="seleccionarTodasPreguntasCuestionario()" style="padding: 0.5rem 1rem; background: #10b981; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600;">
+                            <i class="fas fa-check-double"></i> Seleccionar Todas
+                        </button>
+                        <button onclick="deseleccionarTodasPreguntasCuestionario()" style="padding: 0.5rem 1rem; background: #ef4444; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600;">
+                            <i class="fas fa-times-circle"></i> Deseleccionar Todas
+                        </button>
+                    </div>
+                </div>
+                ${preguntasHtml}
+            `;
+            previewDiv.style.display = 'block';
 
-                // Guardar en sessionStorage para posteridad
-                sessionStorage.setItem('autoGeneratedQuestions', JSON.stringify(preguntas));
-                window.preguntasGeneradas = preguntas;  // Asignar a window para que publicarCuestionarioAuto() la encuentre
-                
-                // Mostrar preguntas usando la función mejorada con diseño moderno
-                mostrarPreviewPreguntas(preguntas);
-                
-                alert(`✅ ${preguntas.length} preguntas generadas exitosamente.`);
-            } catch (error) {
-                console.error('Error en generarPreguntasDesdeClases:', error);
-                alert('Error al procesar las clases: ' + error.message);
-            } finally {
-                if (loadingDiv.parentNode) {
-                    loadingDiv.parentNode.removeChild(loadingDiv);
-                }
-            }
+            // Guardar en sessionStorage para posteridad
+            sessionStorage.setItem('autoGeneratedQuestions', JSON.stringify(todasLasPreguntas));
+            window.preguntasGeneradas = todasLasPreguntas;
+            
+            // Mostrar preguntas usando la función mejorada con diseño moderno
+            mostrarPreviewPreguntas(todasLasPreguntas);
+            
+            alert('✅ ' + todasLasPreguntas.length + ' preguntas generadas exitosamente de ' + numClases + ' clases.');
         }
 
+        // Función auxiliar para mezclar array (Fisher-Yates)
+        function shuffleArray(array) {
+            for (let i = array.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [array[i], array[j]] = [array[j], array[i]];
+            }
+            return array;
+        }
         // Función para cargar cuestionarios para selección
         async function loadCuestionariosForSelection() {
             const container = document.getElementById('cuestionariosSelector');
