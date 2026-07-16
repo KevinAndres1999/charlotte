@@ -7553,10 +7553,62 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                                         <input type="number" id="autoCuestionarioTiempo" placeholder="60" min="1" value="60" style="width: 100%; padding: 0.75rem; border: 2px solid #e2e8f0; border-radius: 10px; font-size: 1rem;">
                                     </div>
                                     <div class="form-group">
-                                        <label for="autoCuestionarioIntentos" style="display: block; margin-bottom: 0.5rem; font-weight: 600; color: #374151;">
+                                        <label style="display: block; margin-bottom: 0.5rem; font-weight: 600; color: #374151;">
                                             <i class="fas fa-redo"></i> Intentos Permitidos
                                         </label>
-                                        <input type="number" id="autoCuestionarioIntentos" placeholder="1" min="1" value="1" style="width: 100%; padding: 0.75rem; border: 2px solid #e2e8f0; border-radius: 10px; font-size: 1rem;">
+                                        <div style="display: flex; align-items: center; gap: 10px;">
+                                            <input type="checkbox" id="autoCuestionarioIntentosIlimitados" onchange="document.getElementById('autoCuestionarioIntentos').disabled = this.checked; if(this.checked) document.getElementById('autoCuestionarioIntentos').value = 999;">
+                                            <label for="autoCuestionarioIntentosIlimitados" style="margin: 0; cursor: pointer;">Ilimitados</label>
+                                        </div>
+                                        <input type="number" id="autoCuestionarioIntentos" placeholder="1" min="1" value="1" style="width: 100%; padding: 0.75rem; border: 2px solid #e2e8f0; border-radius: 10px; font-size: 1rem; margin-top: 5px;">
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="autoCuestionarioFechaInicio" style="display: block; margin-bottom: 0.5rem; font-weight: 600; color: #374151;">
+                                            <i class="fas fa-calendar-alt"></i> Fecha de Inicio
+                                        </label>
+                                        <input type="datetime-local" id="autoCuestionarioFechaInicio" style="width: 100%; padding: 0.75rem; border: 2px solid #e2e8f0; border-radius: 10px; font-size: 1rem;">
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="autoCuestionarioFechaFin" style="display: block; margin-bottom: 0.5rem; font-weight: 600; color: #374151;">
+                                            <i class="fas fa-calendar-check"></i> Fecha de Fin
+                                        </label>
+                                        <input type="datetime-local" id="autoCuestionarioFechaFin" style="width: 100%; padding: 0.75rem; border: 2px solid #e2e8f0; border-radius: 10px; font-size: 1rem;">
+                                    </div>
+                                </div>
+
+                                <div class="form-group" style="margin-top: 1.5rem;">
+                                    <label style="display: block; margin-bottom: 0.75rem; font-weight: 600; color: #374151;">
+                                        <i class="fas fa-map-marker-alt"></i> Combinaciones Permitidas
+                                    </label>
+                                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px;">
+                                        <div style="border: 1px solid #e2e8f0; padding: 10px; border-radius: 8px; background: #f8f9fa;">
+                                            <strong>Carapungo</strong>
+                                            <div style="margin-top: 5px;">
+                                                <label style="display: block; font-size: 12px; margin-bottom: 4px;">
+                                                    <input type="checkbox" name="autoCuestionarioCombinaciones" value="Carapungo_Sábado Matutina"> Sábado Matutina
+                                                </label>
+                                                <label style="display: block; font-size: 12px; margin-bottom: 4px;">
+                                                    <input type="checkbox" name="autoCuestionarioCombinaciones" value="Carapungo_Sábado Vespertina"> Sábado Vespertina
+                                                </label>
+                                                <label style="display: block; font-size: 12px;">
+                                                    <input type="checkbox" name="autoCuestionarioCombinaciones" value="Carapungo_Domingo Matutina"> Domingo Matutina
+                                                </label>
+                                            </div>
+                                        </div>
+                                        <div style="border: 1px solid #e2e8f0; padding: 10px; border-radius: 8px; background: #f8f9fa;">
+                                            <strong>Sangolquí</strong>
+                                            <div style="margin-top: 5px;">
+                                                <label style="display: block; font-size: 12px; margin-bottom: 4px;">
+                                                    <input type="checkbox" name="autoCuestionarioCombinaciones" value="Sangolquí_Sábado Matutina"> Sábado Matutina
+                                                </label>
+                                                <label style="display: block; font-size: 12px; margin-bottom: 4px;">
+                                                    <input type="checkbox" name="autoCuestionarioCombinaciones" value="Sangolquí_Sábado Vespertina"> Sábado Vespertina
+                                                </label>
+                                                <label style="display: block; font-size: 12px;">
+                                                    <input type="checkbox" name="autoCuestionarioCombinaciones" value="Sangolquí_Domingo Matutina"> Domingo Matutina
+                                                </label>
+                                            </div>
+                                        </div>
                                     </div>
                                 </div>
                             </div>
@@ -18712,7 +18764,11 @@ REGLAS IMPORTANTES:
             const desc = document.getElementById('autoCuestionarioDesc').value.trim();
             const programa = document.getElementById('autoCuestionarioPrograma').value;
             const tiempo = parseInt(document.getElementById('autoCuestionarioTiempo').value) || 60;
-            const intentos = parseInt(document.getElementById('autoCuestionarioIntentos').value) || 1;
+            const intentosIlimitados = document.getElementById('autoCuestionarioIntentosIlimitados').checked;
+            const intentos = intentosIlimitados ? 999 : (parseInt(document.getElementById('autoCuestionarioIntentos').value) || 1);
+            const fechaInicio = document.getElementById('autoCuestionarioFechaInicio').value || null;
+            const fechaFin = document.getElementById('autoCuestionarioFechaFin').value || null;
+            const combinaciones = Array.from(document.querySelectorAll('input[name="autoCuestionarioCombinaciones"]:checked')).map(cb => cb.value);
 
             if (!title || !programa) {
                 alert('Por favor, completa el título y selecciona un programa.');
@@ -18750,11 +18806,11 @@ REGLAS IMPORTANTES:
                     titulo: title,
                     descripcion: desc,
                     programa: programa,
-                    combinacionesPermitidas: [],
+                    combinacionesPermitidas: combinaciones,
                     tiempoLimite: tiempo,
                     intentosMaximos: intentos,
-                    fechaInicio: null,
-                    fechaFin: null,
+                    fechaInicio: fechaInicio,
+                    fechaFin: fechaFin,
                     preguntas: preguntasSeleccionadas.map(p => {
                         const q = { pregunta: p.pregunta, tipo: p.tipo || 'quiz', explicacion: p.explicacion };
                         if (p.opciones) q.opciones = p.opciones;
@@ -18786,6 +18842,12 @@ REGLAS IMPORTANTES:
                 document.getElementById('autoCuestionarioTitle').value = '';
                 document.getElementById('autoCuestionarioDesc').value = '';
                 document.getElementById('autoCuestionarioPrograma').value = '';
+                document.getElementById('autoCuestionarioTiempo').value = '60';
+                document.getElementById('autoCuestionarioIntentos').value = '1';
+                document.getElementById('autoCuestionarioIntentosIlimitados').checked = false;
+                document.getElementById('autoCuestionarioFechaInicio').value = '';
+                document.getElementById('autoCuestionarioFechaFin').value = '';
+                document.querySelectorAll('input[name="autoCuestionarioCombinaciones"]:checked').forEach(cb => cb.checked = false);
                 document.getElementById('autoContentText').value = '';
                 document.getElementById('autoQuestionsPreview').style.display = 'none';
                 window.preguntasGeneradas = [];
