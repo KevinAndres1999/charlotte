@@ -15542,7 +15542,7 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                         continue;
                     }
 
-                    const promptClase = 'Eres un experto pedagogo. Analiza el siguiente contenido de la clase "' + title + '" y genera EXACTAMENTE ' + numPreguntasParaEstaClase + ' preguntas de cuestionario interactivo para evaluar el aprendizaje del estudiante.\n\nCONTENIDO DE LA CLASE:\n' + contenidoLimpio.substring(0, 6000) + '\n\nGENERA un cuestionario con EXACTAMENTE ' + numPreguntasParaEstaClase + ' preguntas en formato JSON (array). Cada pregunta debe tener: tipo, pregunta, y los campos correspondientes según el tipo (opciones/respuestaCorrecta para quiz, respuestaCorrecta para verdadero_falso, items/ordenCorrecto para ordenar, texto/respuestas para completar -MINIMO 2 ESPACIOS EN BLANCO-, pares para relacionar, categorias/elementos para clasificar, rubrica/longitudMinima para escritura_libre). Responde SOLO con JSON válido.';
+                    const promptClase = 'Eres un experto pedagogo. Analiza el siguiente contenido de una clase y genera preguntas de cuestionario interactivo para evaluar el aprendizaje del estudiante.\n\nINFORMACIÓN DE LA CLASE:\n- Título: ' + title + '\n\nCONTENIDO DE LA CLASE:\n' + contenidoLimpio.substring(0, 6000) + '\n\nGENERA un cuestionario con EXACTAMENTE ' + numPreguntasParaEstaClase + ' preguntas en formato JSON (array de objetos). Cada pregunta debe tener: tipo, pregunta, y los campos correspondientes según el tipo.\n\nREGLAS IMPORTANTES:\n1. Genera EXACTAMENTE ' + numPreguntasParaEstaClase + ' preguntas\n2. Usa al menos 3 tipos diferentes\n3. Para quiz: respuestaCorrecta es el índice (0-3), genera exactamente 4 opciones\n4. Para verdadero_falso: respuestaCorrecta es true o false\n5. Para ordenar: items es array desordenado, ordenCorrecto son índices en orden correcto\n6. Para completar: [BLANK] marca cada espacio, respuestas es array en orden. MINIMO 2 ESPACIOS EN BLANCO [BLANK]\n7. Para relacionar: genera 2-4 pares únicos\n8. Para clasificar: 2-3 categorías con 2+ elementos cada una\n9. Para escritura_libre: rúbrica clara con porcentajes que sumen 100%\n10. Cada pregunta DEBE tener explicacion detallada\n11. Basa todas las preguntas en el contenido proporcionado\n12. Responde ÚNICAMENTE con JSON válido en un array, sin texto antes ni después';
 
                     const { data } = await callOpenRouterWithFallback(
                         apiKey,
@@ -15563,7 +15563,16 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                     }
 
                     generatedText = generatedText.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim();
-                    let preguntasClase = extractValidJSON(generatedText);
+                    
+                    let preguntasClase = null;
+                    try {
+                        const jsonMatch = generatedText.match(/\[[\s\S]*\]/);
+                        if (jsonMatch) {
+                            preguntasClase = JSON.parse(jsonMatch[0]);
+                        }
+                    } catch (e) {
+                        console.warn('Error parseando JSON para clase ' + title + ':', e);
+                    }
 
                     if (!preguntasClase || !Array.isArray(preguntasClase) || preguntasClase.length === 0) {
                         console.warn('No se pudieron extraer preguntas válidas para clase ' + title);
@@ -15591,26 +15600,19 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                     });
 
                     preguntasClase = preguntasClase.filter(p => {
-                        if (!p.tipo || !p.pregunta) return false;
-                        switch (p.tipo) {
-                            case 'quiz':
-                                return Array.isArray(p.opciones) && p.opciones.length >= 2;
-                            case 'verdadero_falso':
-                                return typeof p.respuestaCorrecta === 'boolean';
-                            case 'completar':
-                                const blanks = (p.texto || '').split('[BLANK]').length - 1;
-                                return blanks >= 2 && Array.isArray(p.respuestas) && p.respuestas.length >= 2;
-                            case 'relacionar':
-                                return Array.isArray(p.pares) && p.pares.length >= 2 && p.pares.every(par => par && par.izquierda && par.derecha);
-                            case 'clasificar':
-                                return Array.isArray(p.categorias) && p.categorias.length >= 1 && Array.isArray(p.elementos) && p.elementos.length >= 2;
-                            case 'ordenar':
-                                return Array.isArray(p.items) && p.items.length >= 2 && Array.isArray(p.ordenCorrecto) && p.ordenCorrecto.length === p.items.length;
-                            case 'escritura_libre':
-                                return typeof p.rubrica === 'string' && p.rubrica.length > 0;
-                            default:
-                                return false;
+                        if (!p || !p.tipo || !p.pregunta) return false;
+                        if (p.tipo === 'quiz' && (!Array.isArray(p.opciones) || p.opciones.length < 2)) return false;
+                        if (p.tipo === 'verdadero_falso' && typeof p.respuestaCorrecta !== 'boolean') return false;
+                        if (p.tipo === 'completar') {
+                            const blanks = (p.texto || '').split('[BLANK]').length - 1;
+                            if (blanks < 2) return false;
+                            if (!Array.isArray(p.respuestas) || p.respuestas.length < 2) return false;
                         }
+                        if (p.tipo === 'relacionar' && (!Array.isArray(p.pares) || p.pares.length < 2)) return false;
+                        if (p.tipo === 'clasificar' && (!Array.isArray(p.categorias) || !Array.isArray(p.elementos))) return false;
+                        if (p.tipo === 'ordenar' && (!Array.isArray(p.items) || p.items.length < 2)) return false;
+                        if (p.tipo === 'escritura_libre' && !p.rubrica) return false;
+                        return true;
                     });
 
                     todasLasPreguntas = todasLasPreguntas.concat(preguntasClase);
@@ -15671,7 +15673,15 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                         }
 
                         generatedText = generatedText.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim();
-                        let preguntasAdicionales = extractValidJSON(generatedText);
+                        let preguntasAdicionales = null;
+                        try {
+                            const jsonMatch = generatedText.match(/\[[\s\S]*\]/);
+                            if (jsonMatch) {
+                                preguntasAdicionales = JSON.parse(jsonMatch[0]);
+                            }
+                        } catch (e) {
+                            console.warn('Error parseando JSON adicional:', e);
+                        }
 
                         if (preguntasAdicionales && Array.isArray(preguntasAdicionales) && preguntasAdicionales.length > 0) {
                             const necesarias = numPreguntasTotal - todasLasPreguntas.length;
@@ -15691,26 +15701,19 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                             });
 
                             preguntasAdicionales = preguntasAdicionales.filter(p => {
-                                if (!p.tipo || !p.pregunta) return false;
-                                switch (p.tipo) {
-                                    case 'quiz':
-                                        return Array.isArray(p.opciones) && p.opciones.length >= 2;
-                                    case 'verdadero_falso':
-                                        return typeof p.respuestaCorrecta === 'boolean';
-                                    case 'completar':
-                                        const blanks = (p.texto || '').split('[BLANK]').length - 1;
-                                        return blanks >= 2 && Array.isArray(p.respuestas) && p.respuestas.length >= 2;
-                                    case 'relacionar':
-                                        return Array.isArray(p.pares) && p.pares.length >= 2 && p.pares.every(par => par && par.izquierda && par.derecha);
-                                    case 'clasificar':
-                                        return Array.isArray(p.categorias) && p.categorias.length >= 1 && Array.isArray(p.elementos) && p.elementos.length >= 2;
-                                    case 'ordenar':
-                                        return Array.isArray(p.items) && p.items.length >= 2 && Array.isArray(p.ordenCorrecto) && p.ordenCorrecto.length === p.items.length;
-                                    case 'escritura_libre':
-                                        return typeof p.rubrica === 'string' && p.rubrica.length > 0;
-                                    default:
-                                        return false;
+                                if (!p || !p.tipo || !p.pregunta) return false;
+                                if (p.tipo === 'quiz' && (!Array.isArray(p.opciones) || p.opciones.length < 2)) return false;
+                                if (p.tipo === 'verdadero_falso' && typeof p.respuestaCorrecta !== 'boolean') return false;
+                                if (p.tipo === 'completar') {
+                                    const blanks = (p.texto || '').split('[BLANK]').length - 1;
+                                    if (blanks < 2) return false;
+                                    if (!Array.isArray(p.respuestas) || p.respuestas.length < 2) return false;
                                 }
+                                if (p.tipo === 'relacionar' && (!Array.isArray(p.pares) || p.pares.length < 2)) return false;
+                                if (p.tipo === 'clasificar' && (!Array.isArray(p.categorias) || !Array.isArray(p.elementos))) return false;
+                                if (p.tipo === 'ordenar' && (!Array.isArray(p.items) || p.items.length < 2)) return false;
+                                if (p.tipo === 'escritura_libre' && !p.rubrica) return false;
+                                return true;
                             });
 
                             todasLasPreguntas = todasLasPreguntas.concat(preguntasAdicionales);
