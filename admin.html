@@ -7684,6 +7684,32 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                                     </div>
                                     <div class="form-group">
                                         <label style="display: block; margin-bottom: 0.75rem; font-weight: 600; color: #374151;">Elige las clases de las que se extraerá contenido</label>
+                                        <div style="display: flex; gap: 1rem; margin-bottom: 1rem; flex-wrap: wrap;">
+                                            <div style="flex: 1; min-width: 200px;">
+                                                <label style="display: block; font-weight: 600; margin-bottom: 0.5rem; color: #374151;"><i class="fas fa-graduation-cap"></i> Programa</label>
+                                                <select id="filterProgramaClasesIA" onchange="filtrarClasesIA()" style="width: 100%; padding: 0.75rem; border: 1px solid #d1d5db; border-radius: 8px; font-size: 1rem;">
+                                                    <option value="">Todos los programas</option>
+                                                    <option value="Belleza Integral">Belleza Integral</option>
+                                                    <option value="Panadería y Pastelería">Panadería y Pastelería</option>
+                                                    <option value="Asesoría Técnica">Asesoría Técnica</option>
+                                                </select>
+                                            </div>
+                                            <div style="flex: 1; min-width: 200px;">
+                                                <label style="display: block; font-weight: 600; margin-bottom: 0.5rem; color: #374151;"><i class="fas fa-layer-group"></i> Módulo</label>
+                                                <select id="filterModuloClasesIA" onchange="filtrarClasesIA()" style="width: 100%; padding: 0.75rem; border: 1px solid #d1d5db; border-radius: 8px; font-size: 1rem;">
+                                                    <option value="">Todos los módulos</option>
+                                                    <option value="modulo1">Módulo 1</option>
+                                                    <option value="modulo2">Módulo 2</option>
+                                                    <option value="modulo3">Módulo 3</option>
+                                                    <option value="modulo4">Módulo 4</option>
+                                                </select>
+                                            </div>
+                                            <div style="display: flex; align-items: flex-end;">
+                                                <button onclick="limpiarFiltrosClasesIA()" style="padding: 0.75rem 1.5rem; background: #6b7280; color: white; border: none; border-radius: 8px; cursor: pointer; font-size: 1rem;">
+                                                    <i class="fas fa-times"></i> Limpiar
+                                                </button>
+                                            </div>
+                                        </div>
                                         <div id="clasesSelectionContainer" style="border: 2px solid #e2e8f0; border-radius: 12px; padding: 1.5rem; background: #f8fafc; max-height: 400px; overflow-y: auto;">
                                             <p style="color: #64748b; text-align: center;">
                                                 <i class="fas fa-spinner fa-spin"></i> Cargando clases disponibles...
@@ -15490,6 +15516,8 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
             }
         }
 
+        var allClasesIA = [];
+
         // Función para cambiar entre fuentes de contenido (Texto vs Clases)
         async function setContentSourceMode(mode) {
             const textBtn = document.getElementById('contentSourceTextBtn');
@@ -15527,12 +15555,10 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
         async function loadAvailableClases() {
             const container = document.getElementById('clasesSelectionContainer');
             try {
-                // Intenta primero con 'clases', si falla, intenta con 'classes'
                 let snapshot;
                 try {
                     snapshot = await getDocs(collection(db, 'clases'));
                 } catch (firebaseError) {
-                    console.warn('Colección "clases" no disponible, intentando con "classes"...', firebaseError);
                     snapshot = await getDocs(collection(db, 'classes'));
                 }
 
@@ -15541,36 +15567,60 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                     return;
                 }
 
-                let html = '';
-                const docs = snapshot.docs.sort((a, b) => {
+                allClasesIA = snapshot.docs.sort((a, b) => {
                     const titleA = (a.data().titulo || a.data().nombre || a.data().title || '').toLowerCase();
                     const titleB = (b.data().titulo || b.data().nombre || b.data().title || '').toLowerCase();
                     return titleA.localeCompare(titleB);
-                });
+                }).map(doc => ({ id: doc.id, ...doc.data() }));
 
-                docs.forEach(doc => {
-                    const data = doc.data();
-                    const title = data.titulo || data.nombre || data.title || 'Sin título';
-                    const descripcion = data.descripcion || data.contenido || data.content || data.description || '';
-                    const materiales = data.materiales || data.materials || [];
-                    
-                     html += `
-                         <div style="border: 1px solid #cbd5e0; border-radius: 6px; padding: 12px; margin-bottom: 8px; background: white; display: flex; align-items: flex-start; gap: 10px;">
-                             <input type="checkbox" id="clase-${doc.id}" class="clase-checkbox" data-clase-id="${doc.id}" data-clase-title="${encodeURIComponent(title)}" data-clase-desc="${encodeURIComponent(descripcion)}" data-clase-materials="${encodeURIComponent(JSON.stringify(materiales))}" style="margin-top: 5px; cursor: pointer; width: 18px; height: 18px; flex-shrink: 0;">
-                             <div style="flex: 1; min-width: 0;">
-                                 <label for="clase-${doc.id}" style="cursor: pointer; font-weight: 600; display: block; margin-bottom: 4px;">${title}</label>
-                                 <small style="color: #64748b; display: block;">${descripcion.substring(0, 100)}${descripcion.length > 100 ? '...' : ''}</small>
-                                 ${materiales.length > 0 ? `<small style="color: #0a2463; display: block; margin-top: 4px;"><i class="fas fa-file"></i> ${materiales.length} material(es)</small>` : ''}
-                             </div>
-                         </div>
-                     `;
-                });
-
-                container.innerHTML = html;
+                filtrarClasesIA();
             } catch (error) {
                 console.error('Error al cargar clases:', error);
                 container.innerHTML = '<p style="color: #dc2626; text-align: center;"><i class="fas fa-exclamation-circle"></i> Error al cargar clases: ' + error.message + '</p>';
             }
+        }
+
+        function filtrarClasesIA() {
+            const container = document.getElementById('clasesSelectionContainer');
+            if (!container || !allClasesIA || allClasesIA.length === 0) return;
+
+            const programa = document.getElementById('filterProgramaClasesIA')?.value || '';
+            const modulo = document.getElementById('filterModuloClasesIA')?.value || '';
+
+            let clasesFiltradas = [...allClasesIA];
+
+            if (programa) {
+                clasesFiltradas = clasesFiltradas.filter(c => c.programa === programa);
+            }
+            if (modulo) {
+                clasesFiltradas = clasesFiltradas.filter(c => c.modulo === modulo);
+            }
+
+            let html = '';
+            clasesFiltradas.forEach(data => {
+                const title = data.titulo || data.nombre || data.title || 'Sin título';
+                const descripcion = data.descripcion || data.contenido || data.content || data.description || '';
+                const materiales = data.materiales || data.materials || [];
+
+                html += `
+                    <div style="border: 1px solid #cbd5e0; border-radius: 6px; padding: 12px; margin-bottom: 8px; background: white; display: flex; align-items: flex-start; gap: 10px;">
+                        <input type="checkbox" id="clase-${data.id}" class="clase-checkbox" data-clase-id="${data.id}" data-clase-title="${encodeURIComponent(title)}" data-clase-desc="${encodeURIComponent(descripcion)}" data-clase-materials="${encodeURIComponent(JSON.stringify(materiales))}" style="margin-top: 5px; cursor: pointer; width: 18px; height: 18px; flex-shrink: 0;">
+                        <div style="flex: 1; min-width: 0;">
+                            <label for="clase-${data.id}" style="cursor: pointer; font-weight: 600; display: block; margin-bottom: 4px;">${title}</label>
+                            <small style="color: #64748b; display: block;">${descripcion.substring(0, 100)}${descripcion.length > 100 ? '...' : ''}</small>
+                            ${materiales.length > 0 ? `<small style="color: #0a2463; display: block; margin-top: 4px;"><i class="fas fa-file"></i> ${materiales.length} material(es)</small>` : ''}
+                        </div>
+                    </div>
+                `;
+            });
+
+            container.innerHTML = html || '<p style="color: #64748b; text-align: center;">No hay clases que coincidan con los filtros</p>';
+        }
+
+        function limpiarFiltrosClasesIA() {
+            document.getElementById('filterProgramaClasesIA').value = '';
+            document.getElementById('filterModuloClasesIA').value = '';
+            filtrarClasesIA();
         }
 
         // Función auxiliar para extraer JSON válido de respuestas de IA
@@ -15740,12 +15790,7 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                         <div style="animation: pulse 2s infinite;">
                             <i class="fas fa-brain" style="font-size: 3.5rem; color: #0a2463;"></i>
                         </div>
-                        <p style="margin-top: 1.5rem; font-size: 1.2rem; color: #1e3a8a; font-weight: 600;">Generando cuestionario...</p>
-                        <p style="margin-top: 0.5rem; color: #64748b; font-size: 0.95rem;">Esto puede tomar unos segundos</p>
-                        <div style="margin-top: 1.5rem; background: #e2e8f0; border-radius: 10px; height: 8px; overflow: hidden;">
-                            <div id="loadingProgress" style="width: 0%; height: 100%; background: #0a2463; transition: width 0.3s ease;"></div>
-                        </div>
-                        <p id="loadingText" style="margin-top: 0.75rem; color: #64748b; font-size: 0.85rem;">Preparando...</p>
+                        <p id="loadingText" style="margin-top: 1.5rem; font-size: 1.1rem; color: #1e3a8a; font-weight: 600;"><i class="fas fa-spinner fa-spin"></i> Estamos creando tu cuestionario...</p>
                     </div>
                 </div>
             `;
@@ -15880,8 +15925,8 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                     clasesProcesadas++;
 
                     console.log('✅ Clase ' + title + ': ' + preguntasClase.length + ' preguntas generadas');
-                    if (loadingDiv.querySelector('p')) {
-                        loadingDiv.querySelector('p').textContent = '<i class="fas fa-spinner fa-spin"></i> Procesando clase ' + clasesProcesadas + '/' + numClases + '...';
+                    if (loadingText) {
+                        loadingText.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Estamos creando tu cuestionario... (' + clasesProcesadas + '/' + numClases + ')';
                     }
                 } catch (claseError) {
                     console.error('Error procesando clase ' + claseId + ':', claseError);
@@ -16169,6 +16214,10 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
             mostrarPreviewPreguntas(todasLasPreguntas);
             
             alert('✅ ' + todasLasPreguntas.length + ' preguntas generadas exitosamente de ' + numClases + ' clases.');
+
+            if (loadingDiv && loadingDiv.parentNode) {
+                loadingDiv.parentNode.removeChild(loadingDiv);
+            }
         }
 
         // Función auxiliar para mezclar array (Fisher-Yates)
@@ -18244,6 +18293,8 @@ REGLAS IMPORTANTES:
         window.publicarCuestionarioAuto = publicarCuestionarioAuto;
         window.setContentSourceMode = setContentSourceMode;
         window.loadAvailableClases = loadAvailableClases;
+        window.filtrarClasesIA = filtrarClasesIA;
+        window.limpiarFiltrosClasesIA = limpiarFiltrosClasesIA;
         window.generarPreguntasDesdeClases = generarPreguntasDesdeClases;
         window.cambiarRespuestaCorrecta = cambiarRespuestaCorrecta;
         window.editarPregunta = editarPregunta;
@@ -20469,21 +20520,31 @@ REGLAS ESTRICTAS:
         async function actualizarEstadisticasEntregas() {
             try {
                 console.log('Actualizando estadísticas de entregas...');
-                const entregasSnapshot = await getDocs(collection(db, 'entregas'));
-                const allEntregas = entregasSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-                
+                const [entregasSnapshot, entregasIASnapshot] = await Promise.all([
+                    getDocs(collection(db, 'entregas')).catch(() => ({ docs: [] })),
+                    getDocs(collection(db, 'entregas_interactivas')).catch(() => ({ docs: [] }))
+                ]);
+                const allEntregas = [
+                    ...entregasSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })),
+                    ...entregasIASnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+                ];
+
+                // Una entrega está "calificada" si tiene calificacion o puntaje definido
+                const estaCalificada = (e) => (e.calificacion !== undefined && e.calificacion !== null)
+                    || (e.puntaje !== undefined && e.puntaje !== null);
+
                 const totalElement = document.getElementById('total-entregas');
                 const pendientesElement = document.getElementById('pendientes-entregas');
                 const calificadasElement = document.getElementById('calificadas-entregas');
                 
                 if (totalElement) totalElement.textContent = allEntregas.length;
-                if (pendientesElement) pendientesElement.textContent = allEntregas.filter(e => !e.calificacion).length;
-                if (calificadasElement) calificadasElement.textContent = allEntregas.filter(e => e.calificacion).length;
+                if (pendientesElement) pendientesElement.textContent = allEntregas.filter(e => !estaCalificada(e)).length;
+                if (calificadasElement) calificadasElement.textContent = allEntregas.filter(e => estaCalificada(e)).length;
                 
                 console.log('Estadísticas de entregas actualizadas:', {
                     total: allEntregas.length,
-                    pendientes: allEntregas.filter(e => !e.calificacion).length,
-                    calificadas: allEntregas.filter(e => e.calificacion).length
+                    pendientes: allEntregas.filter(e => !estaCalificada(e)).length,
+                    calificadas: allEntregas.filter(e => estaCalificada(e)).length
                 });
             } catch (error) {
                 console.error('Error updating entregas statistics:', error);
@@ -20522,16 +20583,21 @@ REGLAS ESTRICTAS:
         // Función para cargar actividades disponibles (para entregas-viewer)
         async function loadEntregasViewer() {
             try {
-                // Cargar actividades disponibles que aún existen
-                const actividadesSnapshot = await getDocs(collection(db, 'activities'));
-                actividadesData = actividadesSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-                
+                // Cargar actividades disponibles (normales e interactivas/IA) que aún existen
+                const [actividadesSnapshot, iaSnapshot] = await Promise.all([
+                    getDocs(collection(db, 'activities')).catch(() => ({ docs: [] })),
+                    getDocs(collection(db, 'actividades_interactivas')).catch(() => ({ docs: [] }))
+                ]);
+                const normales = actividadesSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data(), coleccion: 'activities' }));
+                const interactivas = iaSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data(), coleccion: 'actividades_interactivas', esInteractiva: true }));
+                actividadesData = [...normales, ...interactivas];
+
                 // Actualizar estadísticas
                 await actualizarEstadisticasEntregas();
-                
+
                 // Mostrar actividades
                 loadActividades();
-                
+
             } catch (error) {
                 console.error('Error loading entregas:', error);
                 // Intentar limpiar datos huérfanos si hay error
@@ -20610,8 +20676,11 @@ REGLAS ESTRICTAS:
                 // Actualizar título
                 document.getElementById('actividadSeleccionada').textContent = `Entregas: ${actividad.titulo}`;
                 
-                // Cargar entregas de esta actividad
-                const entregasSnapshot = await getDocs(query(collection(db, 'entregas'), where('actividadId', '==', actividadId)));
+                // Cargar entregas de esta actividad (normales e interactivas)
+                const [entregasSnapshot, entregasIASnapshot] = await Promise.all([
+                    getDocs(query(collection(db, 'entregas'), where('actividadId', '==', actividadId))).catch(() => ({ docs: [] })),
+                    getDocs(query(collection(db, 'entregas_interactivas'), where('actividadId', '==', actividadId))).catch(() => ({ docs: [] }))
+                ]);
                 
                 // Obtener todos los usuarios para resolver nombres
                 const usuariosSnapshot = await getDocs(collection(db, 'users'));
@@ -20622,17 +20691,28 @@ REGLAS ESTRICTAS:
                 });
                 
                 // Procesar entregas con nombres resueltos
-                entregasData = entregasSnapshot.docs.map(doc => {
+                const normales = entregasSnapshot.docs.map(doc => {
                     const data = doc.data();
                     const estudianteEmail = data.estudianteId;
                     const nombreEstudiante = usuariosMap[estudianteEmail] || data.nombre || estudianteEmail || 'Estudiante';
-                    
-                    return { 
-                        id: doc.id, 
+                    return { id: doc.id, ...data, estudianteNombre: nombreEstudiante };
+                });
+                const interactivas = entregasIASnapshot.docs.map(doc => {
+                    const data = doc.data();
+                    const estudianteEmail = data.estudianteId;
+                    const nombreEstudiante = usuariosMap[estudianteEmail] || data.nombre || estudianteEmail || 'Estudiante';
+                    const calificacionNorm = (data.calificacion !== undefined && data.calificacion !== null)
+                        ? data.calificacion
+                        : (data.puntaje !== undefined && data.puntaje !== null ? data.puntaje : null);
+                    return {
+                        id: doc.id,
                         ...data,
+                        calificacion: calificacionNorm,
+                        fechaEntrega: data.fecha || data.fechaEntrega || null,
                         estudianteNombre: nombreEstudiante
                     };
                 });
+                entregasData = [...normales, ...interactivas];
                 
                 const container = document.getElementById('entregasGrid').querySelector('.clase-content-grid');
                 if (entregasData.length === 0) {
@@ -20689,13 +20769,29 @@ REGLAS ESTRICTAS:
         // Función para cargar detalles de una entrega específica
         async function loadEntregaDetail(entregaId) {
             try {
-                const docSnap = await getDoc(doc(db, 'entregas', entregaId));
-                if (!docSnap.exists) {
-                    console.error('Entrega no encontrada');
-                    return;
+                let docSnap = await getDoc(doc(db, 'entregas', entregaId));
+                let entrega;
+                if (docSnap.exists) {
+                    entrega = { id: docSnap.id, ...docSnap.data() };
+                } else {
+                    const iaSnap = await getDoc(doc(db, 'entregas_interactivas', entregaId));
+                    if (iaSnap.exists) {
+                        const d = iaSnap.data();
+                        const calificacionNorm = (d.calificacion !== undefined && d.calificacion !== null)
+                            ? d.calificacion
+                            : (d.puntaje !== undefined && d.puntaje !== null ? d.puntaje : null);
+                        entrega = {
+                            id: iaSnap.id,
+                            ...d,
+                            calificacion: calificacionNorm,
+                            fechaEntrega: d.fecha || d.fechaEntrega || null,
+                            nota: calificacionNorm
+                        };
+                    } else {
+                        console.error('Entrega no encontrada');
+                        return;
+                    }
                 }
-                
-                const entrega = { id: docSnap.id, ...docSnap.data() };
                 // Obtener nombre del estudiante desde la colección de usuarios
                 let nombreEstudiante = 'Estudiante';
                 if (entrega.estudianteId) {
