@@ -71,45 +71,6 @@
         }
     }
 
-    function buildApprovedUsers() {
-        const usersMap = {};
-        const approvedUsersMap = {};
-        const approvedEmailsSet = new Set();
-
-        return getDocs(collection(db, 'users')).then(usersSnapshot => {
-            usersSnapshot.forEach(docSnap => {
-                const u = docSnap.data();
-                const emailKey = (u.email || '').toString().toLowerCase();
-                if (emailKey) {
-                    usersMap[emailKey] = u;
-                    if (window.allApprovedUsers && Array.isArray(window.allApprovedUsers)) {
-                        const approvedUser = window.allApprovedUsers.find(au => (au.email || '').toString().toLowerCase() === emailKey);
-                        if (approvedUser) {
-                            approvedUsersMap[emailKey] = approvedUser;
-                            approvedEmailsSet.add(emailKey);
-                        }
-                    }
-                }
-            });
-
-            if (approvedEmailsSet.size === 0 && Array.isArray(window.allApprovedUsers)) {
-                window.allApprovedUsers.forEach(au => {
-                    const emailKey = (au.email || '').toString().toLowerCase();
-                    if (emailKey) {
-                        approvedUsersMap[emailKey] = au;
-                        approvedEmailsSet.add(emailKey);
-                    }
-                });
-            }
-
-            if (approvedEmailsSet.size === 0) {
-                Object.keys(usersMap).forEach(emailKey => approvedEmailsSet.add(emailKey));
-            }
-
-            return { usersMap, approvedUsersMap, approvedEmailsSet };
-        });
-    }
-
     function loadActividadesSelect() {
         const select = document.getElementById('filtroActividadResultados');
         const selectNoResp = document.getElementById('filtroActividadNoRespondidos');
@@ -150,11 +111,18 @@
         try {
             await loadActividadesSelect();
 
-            const [entregasSnap, entregasIASnap, { approvedUsersMap, usersMap, approvedEmailsSet }] = await Promise.all([
+            const [entregasSnap, entregasIASnap, usersSnap] = await Promise.all([
                 getDocs(collection(db, 'entregas')).catch(() => []),
                 getDocs(collection(db, 'entregas_interactivas')).catch(() => []),
-                buildApprovedUsers()
+                getDocs(collection(db, 'users')).catch(() => [])
             ]);
+
+            const usersMap = {};
+            usersSnap.forEach(d => {
+                const u = d.data();
+                const emailKey = (u.email || '').toString().toLowerCase();
+                if (emailKey) usersMap[emailKey] = u;
+            });
 
             const actividadesMap = {};
             (await getDocs(collection(db, 'activities'))).forEach(d => { actividadesMap[d.id] = d.data(); });
@@ -167,12 +135,12 @@
             const respuestasMap = new Map();
             entregas.forEach(e => {
                 const estudianteIdKey = (e.estudianteId || '').toString().toLowerCase();
-                if (!estudianteIdKey || !approvedEmailsSet.has(estudianteIdKey)) return;
+                if (!estudianteIdKey) return;
 
                 const actividad = actividadesMap[e.actividadId];
                 if (!actividad) return;
 
-                const usuario = approvedUsersMap[estudianteIdKey] || usersMap[estudianteIdKey] || {};
+                const usuario = usersMap[estudianteIdKey] || {};
 
                 const respuesta = {
                     id: e.id,
@@ -348,19 +316,24 @@
         try {
             await loadActividadesSelect();
 
-            const [entregasSnap, entregasIASnap, { approvedUsersMap, usersMap, approvedEmailsSet }] = await Promise.all([
+            const [entregasSnap, entregasIASnap, usersSnap] = await Promise.all([
                 getDocs(query(collection(db, 'entregas'), where('actividadId', '==', filtroActividad))).catch(() => []),
                 getDocs(query(collection(db, 'entregas_interactivas'), where('actividadId', '==', filtroActividad))).catch(() => []),
-                buildApprovedUsers()
+                getDocs(collection(db, 'users')).catch(() => [])
             ]);
+
+            const usersMap = {};
+            usersSnap.forEach(d => {
+                const u = d.data();
+                const emailKey = (u.email || '').toString().toLowerCase();
+                if (emailKey) usersMap[emailKey] = u;
+            });
 
             const respondieron = new Set();
             entregasSnap.forEach(d => { const e = d.data(); if (e.estudianteId) respondieron.add((e.estudianteId || '').toString().toLowerCase()); });
             entregasIASnap.forEach(d => { const e = d.data(); if (e.estudianteId) respondieron.add((e.estudianteId || '').toString().toLowerCase()); });
 
-            let sinResponder = Object.keys(approvedUsersMap).length
-                ? Object.values(approvedUsersMap)
-                : Object.values(usersMap);
+            let sinResponder = Object.values(usersMap);
 
             const filtroPrograma = val('filtroProgNoRespondidosActividades');
             const filtroSede = val('filtroSedeNoRespondidosActividades');
