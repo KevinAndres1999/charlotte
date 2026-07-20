@@ -137,20 +137,26 @@
                 const estudianteIdKey = (e.estudianteId || '').toString().toLowerCase();
                 if (!estudianteIdKey) return;
 
-                const actividad = actividadesMap[e.actividadId];
-                if (!actividad) return;
+                const actividad = actividadesMap[e.actividadId] || {};
 
                 const usuario = usersMap[estudianteIdKey] || {};
+
+                const calificacion = (e.calificacion !== undefined && e.calificacion !== null)
+                    ? e.calificacion
+                    : (e.puntaje !== undefined && e.puntaje !== null ? e.puntaje : null);
+                const fecha = e.fechaEntrega || e.fechaRespuesta || e.fecha || null;
 
                 const respuesta = {
                     id: e.id,
                     ...e,
-                    actividadTitulo: actividad.titulo || actividad.nombre || 'Actividad eliminada',
-                    actividadPrograma: actividad.programa || 'N/A',
-                    estudianteNombre: usuario.name || e.nombre || e.estudianteId,
-                    estudiantePrograma: usuario.programa || 'N/A',
-                    estudianteSede: usuario.sede || 'N/A',
-                    estudianteHorario: usuario.horario || 'N/A'
+                    calificacionNorm: calificacion,
+                    fechaNorm: fecha,
+                    actividadTitulo: actividad.titulo || actividad.nombre || e.actividadTitulo || e.tituloActividad || 'Actividad eliminada',
+                    actividadPrograma: actividad.programa || e.programa || 'N/A',
+                    estudianteNombre: usuario.name || e.nombre || e.estudianteNombre || e.estudianteId,
+                    estudiantePrograma: usuario.programa || e.programa || 'N/A',
+                    estudianteSede: usuario.sede || e.sede || 'N/A',
+                    estudianteHorario: usuario.horario || e.horario || 'N/A'
                 };
 
                 const clave = `${e.estudianteId}_${e.actividadId}`;
@@ -158,8 +164,8 @@
                 if (!existente) {
                     respuestasMap.set(clave, respuesta);
                 } else {
-                    const fechaExistente = existente.fechaEntrega || existente.fechaRespuesta || 0;
-                    const fechaNueva = e.fechaEntrega || e.fechaRespuesta || 0;
+                    const fechaExistente = existente.fechaNorm || 0;
+                    const fechaNueva = fecha || 0;
                     if (new Date(fechaNueva) > new Date(fechaExistente)) {
                         respuestasMap.set(clave, respuesta);
                     }
@@ -188,10 +194,10 @@
 
             filtradas.sort((a, b) => {
                 switch (orden) {
-                    case 'fecha-desc': return new Date(b.fechaEntrega || b.fechaRespuesta || 0) - new Date(a.fechaEntrega || a.fechaRespuesta || 0);
-                    case 'fecha-asc': return new Date(a.fechaEntrega || a.fechaRespuesta || 0) - new Date(b.fechaEntrega || b.fechaRespuesta || 0);
-                    case 'calificacion-desc': return (b.calificacion || 0) - (a.calificacion || 0);
-                    case 'calificacion-asc': return (a.calificacion || 0) - (b.calificacion || 0);
+                    case 'fecha-desc': return new Date(b.fechaNorm || 0) - new Date(a.fechaNorm || 0);
+                    case 'fecha-asc': return new Date(a.fechaNorm || 0) - new Date(b.fechaNorm || 0);
+                    case 'calificacion-desc': return (b.calificacionNorm || 0) - (a.calificacionNorm || 0);
+                    case 'calificacion-asc': return (a.calificacionNorm || 0) - (b.calificacionNorm || 0);
                     case 'nombre-asc': return a.estudianteNombre.localeCompare(b.estudianteNombre);
                     case 'nombre-desc': return b.estudianteNombre.localeCompare(a.estudianteNombre);
                     default: return 0;
@@ -201,9 +207,9 @@
             const totalEl = document.getElementById('totalRespuestasActividades');
             const promEl = document.getElementById('promedioGeneralActividades');
             if (totalEl) totalEl.textContent = filtradas.length;
-            const calificaciones = filtradas.filter(r => r.calificacion !== undefined && r.calificacion !== null);
+            const calificaciones = filtradas.filter(r => r.calificacionNorm !== undefined && r.calificacionNorm !== null);
             const promedio = calificaciones.length > 0
-                ? Math.round(calificaciones.reduce((sum, r) => sum + (r.calificacion || 0), 0) / calificaciones.length)
+                ? Math.round(calificaciones.reduce((sum, r) => sum + (r.calificacionNorm || 0), 0) / calificaciones.length)
                 : 0;
             if (promEl) promEl.textContent = promedio + '%';
 
@@ -231,11 +237,11 @@
                     </thead>
                     <tbody>
                         ${filtradas.map((r, index) => {
-                            const notaFinal = r.calificacion !== null && r.calificacion !== undefined ? r.calificacion : 0;
+                            const notaFinal = r.calificacionNorm !== null && r.calificacionNorm !== undefined ? r.calificacionNorm : 0;
                             const calificacionColor = notaFinal >= 70 ? '#10b981' : notaFinal >= 50 ? '#f59e0b' : '#ef4444';
-                            const estado = r.estado || (r.calificacion !== undefined && r.calificacion !== null ? 'Calificada' : 'Pendiente');
-                            const fechaFormateada = (r.fechaEntrega || r.fechaRespuesta)
-                                ? new Date(r.fechaEntrega || r.fechaRespuesta).toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+                            const estado = r.estado || (r.calificacionNorm !== undefined && r.calificacionNorm !== null ? 'Calificada' : 'Pendiente');
+                            const fechaFormateada = r.fechaNorm
+                                ? new Date(r.fechaNorm).toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
                                 : 'Sin fecha';
 
                             return `
