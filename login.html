@@ -292,6 +292,106 @@
             console.log(`📢 Message [${type}]: ${text}`);
         }
 
+        // Solicita al estudiante los datos faltantes (programa, sede, horario) si no
+        // están en su documento. Los guarda en Firestore (users/{docId}) y devuelve un
+        // objeto con los valores elegidos para actualizar currentUser.
+        function solicitarProgramaEstudiante(docId, currentUser, userData) {
+            const faltaPrograma = !userData || !userData.programa;
+            const faltaSede = !userData || !userData.sede;
+            const faltaHorario = !userData || !userData.horario;
+
+            // Si no falta nada, no mostramos el modal.
+            if (!faltaPrograma && !faltaSede && !faltaHorario) {
+                return Promise.resolve({});
+            }
+
+            return new Promise((resolve) => {
+                const campos = [];
+                if (faltaPrograma) {
+                    campos.push(`
+                        <div style="margin-bottom:18px;">
+                            <label for="selectPrograma" style="display:block;font-weight:600;color:#0a1628;margin-bottom:8px;">Programa de Estudio *</label>
+                            <select id="selectPrograma" required style="width:100%;padding:12px 14px;border:2px solid #e8f0fe;border-radius:8px;font-size:15px;">
+                                <option value="">Selecciona un programa</option>
+                                <option value="Belleza Integral">Belleza Integral</option>
+                                <option value="Panadería y Pastelería">Panadería y Pastelería</option>
+                                <option value="Asesoría Técnica">Asesoría Técnica</option>
+                            </select>
+                        </div>`);
+                }
+                if (faltaSede) {
+                    campos.push(`
+                        <div style="margin-bottom:18px;">
+                            <label for="selectSede" style="display:block;font-weight:600;color:#0a1628;margin-bottom:8px;">Sede *</label>
+                            <select id="selectSede" required style="width:100%;padding:12px 14px;border:2px solid #e8f0fe;border-radius:8px;font-size:15px;">
+                                <option value="">Selecciona una sede</option>
+                                <option value="Carapungo">Carapungo</option>
+                                <option value="Sangolquí">Sangolquí</option>
+                                <option value="Saquisilí">Saquisilí</option>
+                            </select>
+                        </div>`);
+                }
+                if (faltaHorario) {
+                    campos.push(`
+                        <div style="margin-bottom:18px;">
+                            <label for="selectHorario" style="display:block;font-weight:600;color:#0a1628;margin-bottom:8px;">Horario *</label>
+                            <select id="selectHorario" required style="width:100%;padding:12px 14px;border:2px solid #e8f0fe;border-radius:8px;font-size:15px;">
+                                <option value="">Selecciona un horario</option>
+                                <option value="Sábado Matutina">Sábado Matutina</option>
+                                <option value="Sábado Vespertina">Sábado Vespertina</option>
+                                <option value="Domingo Matutina">Domingo Matutina</option>
+                            </select>
+                        </div>`);
+                }
+
+                const overlay = document.createElement('div');
+                overlay.id = 'programaModal';
+                overlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.55);display:flex;align-items:center;justify-content:center;z-index:10000;';
+                overlay.innerHTML = `
+                    <div style="background:#fff;border-radius:16px;max-width:420px;width:90%;padding:28px;box-shadow:0 20px 60px rgba(0,0,0,0.3);">
+                        <h2 style="margin:0 0 6px;color:#0a1628;font-size:20px;">¡Bienvenid@, ${currentUser.name || 'estudiante'}!</h2>
+                        <p style="color:#64748b;margin:0 0 18px;font-size:14px;">Falta información de tu perfil. Completa los datos para acceder a tu contenido.</p>
+                        ${campos.join('')}
+                        <button id="guardarProgramaBtn" style="width:100%;padding:13px;background:var(--accent,#e63971);color:#fff;border:none;border-radius:8px;font-size:16px;font-weight:600;cursor:pointer;">Guardar y continuar</button>
+                    </div>`;
+                document.body.appendChild(overlay);
+
+                const btn = overlay.querySelector('#guardarProgramaBtn');
+                btn.addEventListener('click', async () => {
+                    const valores = {};
+                    if (faltaPrograma) {
+                        valores.programa = overlay.querySelector('#selectPrograma').value;
+                        if (!valores.programa) { overlay.querySelector('#selectPrograma').focus(); return; }
+                    }
+                    if (faltaSede) {
+                        valores.sede = overlay.querySelector('#selectSede').value;
+                        if (!valores.sede) { overlay.querySelector('#selectSede').focus(); return; }
+                    }
+                    if (faltaHorario) {
+                        valores.horario = overlay.querySelector('#selectHorario').value;
+                        if (!valores.horario) { overlay.querySelector('#selectHorario').focus(); return; }
+                    }
+
+                    btn.disabled = true;
+                    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Guardando...';
+                    try {
+                        await updateDoc(doc(db, 'users', docId), {
+                            ...valores,
+                            updatedAt: new Date().toISOString()
+                        });
+                        console.log('✅ Datos de perfil guardados para', currentUser.email, ':', valores);
+                        overlay.remove();
+                        resolve(valores);
+                    } catch (err) {
+                        console.error('Error guardando perfil:', err);
+                        alert('No se pudo guardar. Verifica tu conexión e intenta de nuevo.');
+                        btn.disabled = false;
+                        btn.innerHTML = 'Guardar y continuar';
+                    }
+                });
+            });
+        }
+
         // Función auxiliar para crear timeout con reintentos
         async function withRetry(promiseFn, maxRetries = 3, baseTimeoutMs = 15000) {
             for (let attempt = 1; attempt <= maxRetries; attempt++) {
@@ -451,8 +551,8 @@
                     console.log('🔍 Searching for user in Firestore...');
                     console.log('🔗 Firestore ready status:', firestoreReady);
                     
-                    const q = query(collection(db, 'users'), where('email', '==', email), limit(1));
-                    
+                    const q = query(collection(db, 'users'), where('email', '==', email), limit(5));
+
                     const querySnapshot = await withRetry(
                         () => getDocs(q),
                         3,  // 3 intentos
@@ -460,8 +560,18 @@
                     );
 
                     if (!querySnapshot.empty) {
-                        userDoc = querySnapshot.docs[0];
+                        // Puede haber documentos duplicados (mismo email, distinto ID).
+                        // Elegir el más completo (con sede, horario y programa).
+                        let mejorDoc = querySnapshot.docs[0];
+                        let mejorScore = -1;
+                        for (const d of querySnapshot.docs) {
+                            const data = d.data();
+                            const score = (data.sede ? 2 : 0) + (data.horario ? 2 : 0) + (data.programa ? 1 : 0) + (data.name ? 1 : 0);
+                            if (score > mejorScore) { mejorScore = score; mejorDoc = d; }
+                        }
+                        userDoc = mejorDoc;
                         userData = userDoc.data();
+                        console.log('🔄 Login: documento elegido (más completo):', userDoc.id, '| sede:', userData.sede, '| horario:', userData.horario);
 
                         // Guardar en cache
                         userCache.set(email, {
@@ -504,11 +614,26 @@
                     console.log('Login - User data:', userData);
 
                     // Verificar contraseña
-                    if (userData.authMethod === 'firebase') {
+                    // Una cuenta se considera gestionada por Firebase Auth si tiene
+                    // authMethod === 'firebase' O si NO tiene password en texto plano
+                    // (cuentas ya migradas que solo les falta la bandera authMethod).
+                    const gestionadaPorFirebase = userData.authMethod === 'firebase' || userData.password == null;
+
+                    if (gestionadaPorFirebase) {
                         // Nuevo sistema: usar Firebase Auth para verificar
                         try {
                             const userCredential = await signInWithEmailAndPassword(auth, email, password);
                             console.log('Firebase Auth verificación exitosa');
+                            // Asegurar que el documento quede marcado como firebase
+                            if (userData.authMethod !== 'firebase') {
+                                try {
+                                    await updateDoc(doc(db, 'users', userDoc.id), {
+                                        authMethod: 'firebase',
+                                        migrationConflict: false
+                                    });
+                                    userCache.delete(email);
+                                } catch (e) { /* no crítico */ }
+                            }
                         } catch (authError) {
                             console.error('Firebase Auth error:', authError.code);
                             if (authError.code === 'auth/invalid-credential') {
@@ -549,31 +674,22 @@
                                     console.log('✅ Usuario creado en Firebase Auth');
                                 } catch (createErr) {
                                     if (createErr.code === 'auth/email-already-in-use') {
-                                        // Ya existe en Firebase Auth — intentar signIn
+                                        // Ya existe en Firebase Auth con posiblemente otra contraseña.
+                                        // Si la contraseña legada es correcta (ya la validamos en línea 527),
+                                        // NO bloqueamos al estudiante: permitimos el acceso y le indicamos
+                                        // que restablezca su contraseña para sincronizar ambos sistemas.
                                         try {
                                             await signInWithEmailAndPassword(auth, email, password);
                                             migrationOk = true;
                                             console.log('✅ Usuario ya existía en Firebase Auth, signIn exitoso');
                                         } catch (signInErr) {
-                                            // Contraseña difiere
-                                            console.warn('⚠️ Usuario existe en Firebase Auth con contraseña diferente');
-                                            if (isAdmin) {
-                                                // Para admins, este es un error bloqueante
-                                                showMessage('Error: Contraseña no coincide con Firebase Auth. Por favor contacta al administrador del sistema.', 'error');
-                                                submitBtn.disabled = false;
-                                                submitBtn.innerHTML = 'Iniciar Sesión';
-                                                return;
-                                            } else {
-                                                // Para estudiantes, marcar conflicto y enviar reset
-                                                const docId = userDoc.id || (userDoc.docs ? userDoc.docs[0].id : null);
-                                                if (docId) {
-                                                    try {
-                                                        await updateDoc(doc(db, 'users', docId), { migrationConflict: true });
-                                                        userCache.delete(email);
-                                                    } catch (e) { /* omitir */ }
-                                                }
-                                                try { await sendPasswordResetEmail(auth, email); } catch (e) { /* omitir */ }
-                                            }
+                                            // La contraseña de Firebase Auth difiere de la legada.
+                                            // Evitamos el bloqueo permanente por migrationConflict:
+                                            // permitimos entrar con la contraseña legada (que sí conoce)
+                                            // y sugerimos restablecer la de Firebase Auth.
+                                            console.warn('⚠️ Firebase Auth tiene otra contraseña; acceso permitido con clave legada.');
+                                            migrationOk = true;
+                                            sessionStorage.setItem('passwordSyncPending', email);
                                         }
                                     } else {
                                         // Otro error de createUser
@@ -584,6 +700,7 @@
                                             submitBtn.innerHTML = 'Iniciar Sesión';
                                             return;
                                         }
+                                        // Estudiantes: no bloquear — dejar continuar con la contraseña legada
                                     }
                                 }
                             }
@@ -591,11 +708,16 @@
                             if (migrationOk) {
                                 const docId = userDoc.id || (userDoc.docs ? userDoc.docs[0].id : null);
                                 if (docId) {
-                                    await updateDoc(doc(db, 'users', docId), {
-                                        authMethod: 'firebase',
-                                        password: deleteField(),
-                                        migrationConflict: false  // Limpiar conflicto si existía
-                                    });
+                                    // Solo marcar como firebase si la clave quedó sincronizada.
+                                    // Si hay desajuste de claves (passwordSyncPending), NO cambiamos
+                                    // authMethod todavía para no romper futuros logins.
+                                    const syncPending = sessionStorage.getItem('passwordSyncPending') === email;
+                                    const updateData = { migrationConflict: false };
+                                    if (!syncPending) {
+                                        updateData.authMethod = 'firebase';
+                                        updateData.password = deleteField();
+                                    }
+                                    await updateDoc(doc(db, 'users', docId), updateData);
                                     userCache.delete(email);
                                 }
                                 console.log('✅ Usuario migrado/confirmado en Firebase Auth');
@@ -722,7 +844,19 @@
 
                         console.log('User logged in successfully:', currentUser);
                         console.log('User logged in successfully:', currentUser.name);
-                        
+
+                        // Si es estudiante y su documento no tiene programa asignado,
+                        // pedirle que lo seleccione y guardarlo en Firestore antes de redirigir.
+                        if (userData.role === 'student' && !userData.programa) {
+                            const programaElegido = await solicitarProgramaEstudiante(userDoc.id, currentUser);
+                            if (programaElegido) {
+                                currentUser.programa = programaElegido;
+                                try {
+                                    sessionStorage.setItem('currentUser', JSON.stringify(currentUser));
+                                } catch (e) { /* omitir */ }
+                            }
+                        }
+
                         console.log('📍 Checkpoint 1: Preparando redirección...');
                         
                         // Obtener token JWT del backend para videoconferencias (en segundo plano, sin bloquear login)

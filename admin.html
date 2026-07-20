@@ -149,6 +149,8 @@
         .main-content { flex: 1; padding: 40px 0 40px 0; overflow-y: auto; }
         .content-section { display: none; }
         .content-section.active { display: block; }
+        /* Ocultar el contenido base de Actividades al mostrar la pestaña de Resultados */
+        #entregas-viewer.mostrando-resultados > *:not(#panelResultadosActividades):not(#tabsActividadesResultados) { display: none !important; }
         .page-header { margin-bottom: 40px; }
         .page-header h2 { margin: 0 0 12px 0; color: #0a1628; font-size: 36px; }
         .page-header p { margin: 0; color: #64748b; font-size: 18px; }
@@ -6427,6 +6429,202 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                         border-radius: 8px;
                     }
                 </style>
+
+                <!-- Pestañas de navegación -->
+                <div id="tabsActividadesResultados" style="display: flex; gap: 0; margin-bottom: 1.5rem; border-bottom: 3px solid #e2e8f0;">
+                    <button type="button" onclick="resultadosActividades.switchActividadesTab('actividades')" id="tabActividades" class="tab-btn-cuest active" style="padding: 1rem 2rem; font-size: 1rem; font-weight: 600; border: none; background: #0a2463; color: white; cursor: pointer; border-radius: 12px 12px 0 0; display: flex; align-items: center; gap: 0.5rem; transition: all 0.3s ease;">
+                        <i class="fas fa-tasks"></i> Actividades
+                    </button>
+                    <button type="button" onclick="resultadosActividades.switchTab('resultados')" id="tabResultadosActividades" class="tab-btn-cuest" style="padding: 1rem 2rem; font-size: 1rem; font-weight: 600; border: none; background: #f1f5f9; color: #64748b; cursor: pointer; border-radius: 12px 12px 0 0; display: flex; align-items: center; gap: 0.5rem; transition: all 0.3s ease;">
+                        <i class="fas fa-poll"></i> Resultados
+                    </button>
+                </div>
+
+                <!-- Panel de Resultados de Actividades -->
+                <div id="panelResultadosActividades" style="display: none;">
+                    <div class="quiz-builder-section">
+                        <!-- Pestañas de navegación -->
+                        <div style="display: flex; gap: 0; margin-bottom: 1.5rem; border-bottom: 3px solid #e2e8f0;">
+                            <button type="button" onclick="resultadosActividades.switchResultadosTab('respondidos')" id="tabRespondidosActividades" class="tab-btn-cuest active" style="padding: 1rem 2rem; font-size: 1rem; font-weight: 600; border: none; background: #10b981; color: white; cursor: pointer; border-radius: 12px 12px 0 0; display: flex; align-items: center; gap: 0.5rem; transition: all 0.3s ease;">
+                                <i class="fas fa-check-circle"></i> Respondidos
+                            </button>
+                            <button type="button" onclick="resultadosActividades.switchResultadosTab('noRespondidos')" id="tabNoRespondidosActividades" class="tab-btn-cuest" style="padding: 1rem 2rem; font-size: 1rem; font-weight: 600; border: none; background: #f1f5f9; color: #64748b; cursor: pointer; border-radius: 12px 12px 0 0; display: flex; align-items: center; gap: 0.5rem; transition: all 0.3s ease;">
+                                <i class="fas fa-user-times"></i> No Respondidos
+                            </button>
+                        </div>
+
+                        <!-- Panel de Respondidos -->
+                        <div id="panelRespondidosActividades">
+                            <div class="quiz-builder-header" style="background: #10b981; color: white; margin: -2rem -2rem 2rem -2rem; padding: 3rem 2rem; border-radius: 12px 12px 0 0;">
+                                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
+                                    <div>
+                                        <h3 style="margin: 0; font-size: 1.8rem; color: white;"><i class="fas fa-poll"></i> Resultados de Actividades</h3>
+                                        <p style="color: rgba(255,255,255,0.9); margin-top: 0.5rem;">Ver quién realizó cada actividad y sus calificaciones</p>
+                                    </div>
+                                    <div style="display: flex; gap: 1rem;">
+                                        <div style="background: rgba(255,255,255,0.2); padding: 0.75rem 1.25rem; border-radius: 10px; text-align: center;">
+                                            <div style="font-size: 1.5rem; font-weight: bold;" id="totalRespuestasActividades">0</div>
+                                            <div style="font-size: 0.85rem; opacity: 0.9;">Total Entregas</div>
+                                        </div>
+                                        <div style="background: rgba(255,255,255,0.2); padding: 0.75rem 1.25rem; border-radius: 10px; text-align: center;">
+                                            <div style="font-size: 1.5rem; font-weight: bold;" id="promedioGeneralActividades">0%</div>
+                                            <div style="font-size: 0.85rem; opacity: 0.9;">Promedio General</div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Filtros -->
+                            <div style="background: #f8fafc; padding: 1.5rem; border-radius: 12px; margin-bottom: 2rem; border: 1px solid #e2e8f0;">
+                                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem;">
+                                    <div class="form-group">
+                                        <label style="font-weight: 600; color: #374151; margin-bottom: 0.5rem; display: block;">
+                                            <i class="fas fa-graduation-cap"></i> Programa
+                                        </label>
+                                        <select id="filtroProgResultadosActividades" onchange="resultadosActividades.load()" style="width: 100%; padding: 0.75rem; border: 2px solid #e2e8f0; border-radius: 8px;">
+                                            <option value="">Todos los programas</option>
+                                            <option value="Belleza Integral">Belleza Integral</option>
+                                            <option value="Panadería y Pastelería">Panadería y Pastelería</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-group">
+                                        <label style="font-weight: 600; color: #374151; margin-bottom: 0.5rem; display: block;">
+                                            <i class="fas fa-map-marker-alt"></i> Sede
+                                        </label>
+                                        <select id="filtroSedeResultadosActividades" onchange="resultadosActividades.load()" style="width: 100%; padding: 0.75rem; border: 2px solid #e2e8f0; border-radius: 8px;">
+                                            <option value="">Todas las sedes</option>
+                                            <option value="Carapungo">Carapungo</option>
+                                            <option value="Sangolquí">Sangolquí</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-group">
+                                        <label style="font-weight: 600; color: #374151; margin-bottom: 0.5rem; display: block;">
+                                            <i class="fas fa-clock"></i> Horario
+                                        </label>
+                                        <select id="filtroHorarioResultadosActividades" onchange="resultadosActividades.load()" style="width: 100%; padding: 0.75rem; border: 2px solid #e2e8f0; border-radius: 8px;">
+                                            <option value="">Todos los horarios</option>
+                                            <option value="Sábado Matutina">Sábado Matutina</option>
+                                            <option value="Sábado Vespertina">Sábado Vespertina</option>
+                                            <option value="Domingo Matutina">Domingo Matutina</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-group">
+                                        <label style="font-weight: 600; color: #374151; margin-bottom: 0.5rem; display: block;">
+                                            <i class="fas fa-file-alt"></i> Actividad
+                                        </label>
+                                        <select id="filtroActividadResultados" onchange="resultadosActividades.load()" style="width: 100%; padding: 0.75rem; border: 2px solid #e2e8f0; border-radius: 8px;">
+                                            <option value="">Todas las actividades</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-group">
+                                        <label style="font-weight: 600; color: #374151; margin-bottom: 0.5rem; display: block;">
+                                            <i class="fas fa-search"></i> Buscar estudiante
+                                        </label>
+                                        <input type="text" id="buscarEstudianteResultadosActividades" placeholder="Nombre o email..." onkeyup="resultadosActividades.load()" style="width: 100%; padding: 0.75rem; border: 2px solid #e2e8f0; border-radius: 8px;">
+                                    </div>
+                                    <div class="form-group">
+                                        <label style="font-weight: 600; color: #374151; margin-bottom: 0.5rem; display: block;">
+                                            <i class="fas fa-sort"></i> Ordenar por
+                                        </label>
+                                        <select id="ordenResultadosActividades" onchange="resultadosActividades.load()" style="width: 100%; padding: 0.75rem; border: 2px solid #e2e8f0; border-radius: 8px;">
+                                            <option value="fecha-desc">Más recientes primero</option>
+                                            <option value="fecha-asc">Más antiguos primero</option>
+                                            <option value="calificacion-desc">Mayor calificación</option>
+                                            <option value="calificacion-asc">Menor calificación</option>
+                                            <option value="nombre-asc">Nombre A-Z</option>
+                                            <option value="nombre-desc">Nombre Z-A</option>
+                                        </select>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Lista de resultados -->
+                            <div id="resultadosActividadesList" style="background: white; border-radius: 12px; overflow-x: auto; box-shadow: 0 2px 8px rgba(0,0,0,0.08); max-width: 100%;">
+                                <div style="text-align: center; padding: 3rem; color: #64748b;">
+                                    <i class="fas fa-spinner fa-spin" style="font-size: 2rem;"></i>
+                                    <p style="margin-top: 1rem;">Cargando resultados...</p>
+                                </div>
+                            </div>
+                        </div><!-- Fin del panelRespondidosActividades -->
+
+                        <!-- Panel de No Respondidos -->
+                        <div id="panelNoRespondidosActividades" style="display: none;">
+                            <div class="quiz-builder-header" style="background: #f59e0b; color: white; margin: -2rem -2rem 2rem -2rem; padding: 3rem 2rem; border-radius: 12px 12px 0 0;">
+                                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
+                                    <div>
+                                        <h3 style="margin: 0; font-size: 1.8rem; color: white;"><i class="fas fa-user-times"></i> Estudiantes Sin Responder</h3>
+                                        <p style="color: rgba(255,255,255,0.9); margin-top: 0.5rem;">Estudiantes que no han entregado esta actividad</p>
+                                    </div>
+                                    <div style="display: flex; gap: 1rem;">
+                                        <div style="background: rgba(255,255,255,0.2); padding: 0.75rem 1.25rem; border-radius: 10px; text-align: center;">
+                                            <div style="font-size: 1.5rem; font-weight: bold;" id="totalNoRespondidosActividades">0</div>
+                                            <div style="font-size: 0.85rem; opacity: 0.9;">Sin Responder</div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Filtros para No Respondidos -->
+                            <div style="background: #f8fafc; padding: 1.5rem; border-radius: 12px; margin-bottom: 2rem; border: 1px solid #e2e8f0;">
+                                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem;">
+                                    <div class="form-group">
+                                        <label style="font-weight: 600; color: #374151; margin-bottom: 0.5rem; display: block;">
+                                            <i class="fas fa-graduation-cap"></i> Programa
+                                        </label>
+                                        <select id="filtroProgNoRespondidosActividades" onchange="resultadosActividades.loadNoRespondidos()" style="width: 100%; padding: 0.75rem; border: 2px solid #e2e8f0; border-radius: 8px;">
+                                            <option value="">Todos los programas</option>
+                                            <option value="Belleza Integral">Belleza Integral</option>
+                                            <option value="Panadería y Pastelería">Panadería y Pastelería</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-group">
+                                        <label style="font-weight: 600; color: #374151; margin-bottom: 0.5rem; display: block;">
+                                            <i class="fas fa-map-marker-alt"></i> Sede
+                                        </label>
+                                        <select id="filtroSedeNoRespondidosActividades" onchange="resultadosActividades.loadNoRespondidos()" style="width: 100%; padding: 0.75rem; border: 2px solid #e2e8f0; border-radius: 8px;">
+                                            <option value="">Todas las sedes</option>
+                                            <option value="Carapungo">Carapungo</option>
+                                            <option value="Sangolquí">Sangolquí</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-group">
+                                        <label style="font-weight: 600; color: #374151; margin-bottom: 0.5rem; display: block;">
+                                            <i class="fas fa-clock"></i> Horario
+                                        </label>
+                                        <select id="filtroHorarioNoRespondidosActividades" onchange="resultadosActividades.loadNoRespondidos()" style="width: 100%; padding: 0.75rem; border: 2px solid #e2e8f0; border-radius: 8px;">
+                                            <option value="">Todos los horarios</option>
+                                            <option value="Sábado Matutina">Sábado Matutina</option>
+                                            <option value="Sábado Vespertina">Sábado Vespertina</option>
+                                            <option value="Domingo Matutina">Domingo Matutina</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-group">
+                                        <label style="font-weight: 600; color: #374151; margin-bottom: 0.5rem; display: block;">
+                                            <i class="fas fa-file-alt"></i> Actividad
+                                        </label>
+                                        <select id="filtroActividadNoRespondidos" onchange="resultadosActividades.loadNoRespondidos()" style="width: 100%; padding: 0.75rem; border: 2px solid #e2e8f0; border-radius: 8px;">
+                                            <option value="">Seleccionar actividad</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-group">
+                                        <label style="font-weight: 600; color: #374151; margin-bottom: 0.5rem; display: block;">
+                                            <i class="fas fa-search"></i> Buscar estudiante
+                                        </label>
+                                        <input type="text" id="buscarNoRespondidosActividades" placeholder="Nombre o email..." onkeyup="resultadosActividades.loadNoRespondidos()" style="width: 100%; padding: 0.75rem; border: 2px solid #e2e8f0; border-radius: 8px;">
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Lista de estudiantes sin responder -->
+                            <div id="noRespondidosActividadesList" style="background: white; border-radius: 12px; overflow-x: auto; box-shadow: 0 2px 8px rgba(0,0,0,0.08); max-width: 100%;">
+                                <div style="text-align: center; padding: 3rem; color: #64748b;">
+                                    <i class="fas fa-info-circle" style="font-size: 2rem;"></i>
+                                    <p style="margin-top: 1rem;">Selecciona una actividad para ver estudiantes sin responder</p>
+                                </div>
+                            </div>
+                        </div><!-- Fin del panelNoRespondidosActividades -->
+                    </div>
+                </div><!-- Fin del panelResultadosActividades -->
 
                 <!-- Panel de Estadísticas Premium -->
                 <div class="quiz-builder-section" style="border-radius: 24px; overflow: visible; box-shadow: 0 25px 80px rgba(0,0,0,0.1); padding-bottom: 1rem;">

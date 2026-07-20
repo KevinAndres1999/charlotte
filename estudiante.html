@@ -105,8 +105,8 @@
         .menu-toggle:hover { transform: scale(1.1); box-shadow: 0 6px 20px rgba(59,130,246,0.6); }
         .menu-toggle i { display: block; transition: transform 0.3s; }
         .menu-toggle.open i { transform: rotate(90deg); }
-        .modal { display: none; position: fixed; z-index: 2000; left: 0; top: 0; width: 100%; height: 100%; background-color: rgba(0,0,0,0.5); }
-        .modal-content { background-color: #fff; margin: 5% auto; padding: 20px; border-radius: 12px; width: 90%; max-width: 800px; max-height: 80%; overflow-y: auto; box-shadow: 0 10px 30px rgba(0,0,0,0.3); }
+        .modal { display: none; position: fixed; z-index: 2000; left: 0; top: 0; width: 100%; height: 100%; background-color: rgba(0,0,0,0.5); box-sizing: border-box; overflow-x: hidden; }
+        .modal-content { background-color: #fff; margin: 5% auto; padding: 20px; border-radius: 12px; width: 90%; max-width: 800px; max-height: 80%; overflow-y: auto; overflow-x: hidden; box-sizing: border-box; box-shadow: 0 10px 30px rgba(0,0,0,0.3); }
         .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
         .modal-header h2 { margin: 0; color: #1e3a8a; }
         .close { color: #aaa; float: right; font-size: 28px; font-weight: bold; cursor: pointer; }
@@ -148,9 +148,34 @@
             .sidebar { width: 280px; position: fixed; left: -100%; top: 72px; height: calc(100vh - 72px); z-index: 99; transition: left 0.3s; overflow-y: auto; box-shadow: 2px 0 10px rgba(0,0,0,0.1); }
             .sidebar.open { left: 0; }
             .menu-toggle { display: block; }
-            .main-content { padding: 1rem; }
+            .main-content { padding: 1rem; width: 100%; max-width: 100%; overflow-x: hidden; box-sizing: border-box; }
+            .section { width: 100%; max-width: 100%; overflow-x: hidden; box-sizing: border-box; }
+            .content-card { width: 100%; max-width: 100%; box-sizing: border-box; overflow-x: hidden; }
             .grid { grid-template-columns: 1fr; }
             .stat-cards { grid-template-columns: 1fr; }
+            /* Evitar que grids con minmax fijos generen scroll horizontal */
+            .main-content div[style*="grid-template-columns"],
+            .stat-cards,
+            .clase-stats {
+                grid-template-columns: 1fr !important;
+                min-width: 0;
+            }
+            .clase-content-grid { grid-template-columns: 1fr; }
+            /* Forzar que el contenido de la clase nunca desborde el teléfono */
+            .clase-viewer-content,
+            .clase-viewer-content *,
+            .clase-content-viewer,
+            .clase-content-viewer *,
+            .clase-description-content,
+            .clase-description-content * {
+                max-width: 100% !important;
+                box-sizing: border-box;
+                overflow-wrap: break-word;
+                word-wrap: break-word;
+                word-break: break-word;
+            }
+            .clase-viewer-content div,
+            .clase-content-viewer div { width: 100% !important; }
 
             /* Touch-friendly elements */
             .btn, .quick-link, .nav-item { min-height: 44px; }
@@ -166,8 +191,17 @@
             .page-title { font-size: 20px; }
             .content-card { padding: 16px; }
 
-            /* Modal improvements */
-            .modal-content { margin: 10px; max-width: none; }
+            /* Modal improvements: que ocupe el ancho completo sin desbordar el viewport */
+            .modal-content {
+                width: 100%;
+                max-width: 100%;
+                margin: 0;
+                padding: 1rem;
+                border-radius: 0;
+                box-sizing: border-box;
+                min-height: 100%;
+            }
+            .modal { padding: 0; }
         }
 
         @media (max-width: 480px) {
@@ -1573,6 +1607,39 @@
             color: #374151;
             line-height: 1.8;
             font-size: 1.05rem;
+            overflow-wrap: break-word;
+            word-wrap: break-word;
+        }
+
+        /* Evitar desbordamiento horizontal del contenido de la clase en móviles */
+        .clase-content-viewer img,
+        .clase-content-viewer video,
+        .clase-content-viewer iframe,
+        .clase-content-viewer table,
+        .clase-content-viewer pre,
+        .clase-content-viewer .gamma-embed,
+        .content-viewer-premium img,
+        .content-viewer-premium video,
+        .content-viewer-premium iframe,
+        .content-viewer-premium table,
+        .content-viewer-premium pre {
+            max-width: 100% !important;
+            width: 100%;
+            height: auto;
+            box-sizing: border-box;
+        }
+
+        .clase-content-viewer table,
+        .content-viewer-premium table {
+            display: block;
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+        }
+
+        .clase-content-viewer pre,
+        .content-viewer-premium pre {
+            white-space: pre-wrap;
+            word-break: break-word;
         }
 
         .clase-content-viewer h1,
@@ -2422,7 +2489,8 @@
 
         /* =================== ESTILOS PARA INTERFAZ PREMIUM DE CLASES =================== */
         .clase-viewer-premium {
-            max-width: none;
+            max-width: 100%;
+            width: 100%;
             background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%);
             border-radius: 20px;
             overflow: hidden;
@@ -3214,6 +3282,14 @@
                 padding: 0;
             }
 
+            .clase-viewer-premium,
+            .content-layout,
+            .content-main,
+            .clase-content-grid {
+                max-width: 100%;
+                overflow-x: hidden;
+            }
+
             .content-sidebar,
             .content-main {
                 padding: 1.5rem;
@@ -3357,6 +3433,137 @@
 
             .total {
                 font-size: 1.2rem;
+            }
+        }
+
+        /* === MEJORA PARA PANTALLAS MUY PEQUEÑAS (<=420px) === */
+        /* El contenido de la clase se ajusta al 100% del ancho para no perderse a la derecha */
+        @media (max-width: 420px) {
+            .content-layout {
+                grid-template-columns: 1fr !important;
+                width: 100%;
+                max-width: 100%;
+                overflow-x: hidden;
+            }
+
+            .content-sidebar,
+            .content-main {
+                padding: 0.75rem;
+                width: 100%;
+                max-width: 100%;
+                box-sizing: border-box;
+            }
+
+            .clase-viewer-premium,
+            .content-viewer-premium,
+            .description-content-premium {
+                width: 100%;
+                max-width: 100%;
+                padding: 1rem 0.75rem !important;
+                box-sizing: border-box;
+                overflow-x: hidden;
+            }
+
+            /* Forzar que TODO el contenido interno nunca exceda el ancho de la pantalla */
+            #clase-viewer-content,
+            #clase-viewer-content *,
+            .clase-content-viewer,
+            .clase-content-viewer *,
+            .content-viewer-premium,
+            .content-viewer-premium * {
+                max-width: 100% !important;
+                box-sizing: border-box;
+                overflow-wrap: break-word;
+                word-wrap: break-word;
+            }
+
+            #clase-viewer-content div,
+            .clase-content-viewer div,
+            .content-viewer-premium div {
+                width: 100% !important;
+            }
+
+            #clase-viewer-content img,
+            #clase-viewer-content table,
+            #clase-viewer-content iframe,
+            #clase-viewer-content pre,
+            .clase-content-viewer img,
+            .clase-content-viewer table,
+            .clase-content-viewer iframe,
+            .clase-content-viewer pre {
+                height: auto !important;
+                width: 100% !important;
+            }
+
+            .btn-primary-clase-main {
+                min-width: 0 !important;
+                width: 100% !important;
+            }
+
+            .secondary-actions {
+                width: 100% !important;
+            }
+        }
+
+        /* === PANTALLAS MUY ESTRECHAS (<=360px) === */
+        @media (max-width: 360px) {
+            .content-sidebar,
+            .content-main,
+            .clase-viewer-premium,
+            .content-viewer-premium,
+            .description-content-premium {
+                padding: 0.5rem !important;
+                width: 100%;
+                max-width: 100%;
+                box-sizing: border-box;
+                overflow-x: hidden;
+            }
+
+            .content-layout {
+                grid-template-columns: 1fr !important;
+                gap: 0.5rem;
+                padding: 0 !important;
+            }
+
+            /* Descripción de la clase: debe ocupar todo el ancho y no cortarse */
+            #clase-viewer-description,
+            .clase-description-content {
+                width: 100% !important;
+                max-width: 100% !important;
+                font-size: 0.95rem;
+                line-height: 1.5;
+                overflow-wrap: break-word;
+                word-wrap: break-word;
+                word-break: break-word;
+                box-sizing: border-box;
+            }
+
+            #clase-viewer-description *,
+            .clase-description-content * {
+                max-width: 100% !important;
+                box-sizing: border-box;
+                overflow-wrap: break-word;
+                word-wrap: break-word;
+            }
+
+            .clase-title-premium {
+                font-size: 1.4rem;
+            }
+
+            .description-content-premium,
+            .content-viewer-premium {
+                font-size: 0.95rem !important;
+                padding: 0.75rem 0.5rem !important;
+            }
+
+            .metadata-card {
+                padding: 1rem;
+            }
+
+            .btn-primary-clase-main,
+            .btn-secondary-clase-main {
+                font-size: 0.9rem !important;
+                padding: 0.75rem 1rem !important;
             }
         }
 
@@ -4825,6 +5032,16 @@
                 const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
                 if (!currentUser) return;
 
+                // Aviso de sincronización de contraseña (cuentas legadas migradas con clave desajustada)
+                if (sessionStorage.getItem('passwordSyncPending') === currentUser.email) {
+                    sessionStorage.removeItem('passwordSyncPending');
+                    const banner = document.createElement('div');
+                    banner.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:9999;background:#fef3c7;color:#92400e;padding:12px 16px;text-align:center;font-weight:600;box-shadow:0 2px 8px rgba(0,0,0,0.1);';
+                    banner.innerHTML = 'Para terminar de configurar tu cuenta, <a href="reset-password.html" style="color:#b45309;text-decoration:underline;">restablece tu contraseña</a> una vez. Así quedará sincronizada en todos los dispositivos.';
+                    document.body.appendChild(banner);
+                    setTimeout(() => banner.remove(), 12000);
+                }
+
                 const lastCheck = localStorage.getItem('lastNotificationCheck') || '0';
                 const currentTime = Date.now();
 
@@ -5324,11 +5541,11 @@
                 <div class="nav-item" data-section="actividades"><i class="fas fa-tasks"></i><span>Actividades</span></div>
                 <div class="nav-item" data-section="materiales"><i class="fas fa-folder-open"></i><span>Materiales</span></div>
 
-                <!-- Evaluaciones -->
-                <div class="nav-item" data-section="cuestionarios"><i class="fas fa-file-alt"></i><span>Cuestionarios</span></div>
-                <div class="nav-item" data-section="evaluaciones"><i class="fas fa-clipboard-check"></i><span>Evaluaciones</span></div>
-                <div class="nav-item" data-section="calificaciones"><i class="fas fa-graduation-cap"></i><span>Calificaciones</span></div>
-                <div class="nav-item" data-section="proyecto"><i class="fas fa-lightbulb"></i><span>Mi Proyecto</span></div>
+                 <!-- Evaluaciones -->
+                 <div class="nav-item" data-section="cuestionarios"><i class="fas fa-file-alt"></i><span>Cuestionarios</span></div>
+                 <div class="nav-item" data-section="evaluaciones"><i class="fas fa-clipboard-check"></i><span>Evaluaciones</span></div>
+                 <div class="nav-item" data-section="calificaciones"><i class="fas fa-graduation-cap"></i><span>Calificaciones</span></div>
+                 <div class="nav-item" data-section="proyecto"><i class="fas fa-lightbulb"></i><span>Mi Proyecto</span></div>
 
                 <!-- Calculadora de Precios -->
                 <div class="nav-item" data-section="calculadora-container"><i class="fas fa-calculator"></i><span>Calculadora</span></div>
@@ -5742,7 +5959,7 @@
                             </div>
                             <div class="chat-input-container" id="projectInputContainer">
                                 <textarea id="projectInput" placeholder="Escribe tu respuesta aquí..." rows="2"></textarea>
-                                <button id="sendProjectBtn">
+                                <button id="sendProjectBtn" type="button">
                                     <i class="fas fa-paper-plane"></i>
                                 </button>
                             </div>

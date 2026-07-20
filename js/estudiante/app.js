@@ -14,6 +14,18 @@ function normalizeVisibilityValue(value) {
         .trim();
 }
 
+// Puntaje de "completitud" de un documento de usuario para elegir el más completo
+// entre documentos duplicados (mismo email, distinto ID).
+function scoreUsuario(data) {
+    if (!data) return -1;
+    let s = 0;
+    if (data.sede) s += 2;
+    if (data.horario) s += 2;
+    if (data.programa) s += 1;
+    if (data.name) s += 1;
+    return s;
+}
+
 // =================== CONFIGURACIÓN ===================
 try {
     if (!window.FIREBASE_CONFIG) {
@@ -3738,10 +3750,28 @@ async function sincronizarDatosUsuario() {
         const usersRef = collection(db, 'users');
         const q = query(usersRef, where('email', '==', currentUser.email));
         const querySnapshot = await getDocs(q);
-        
+
         if (!querySnapshot.empty) {
-            const userDoc = querySnapshot.docs[0];
-            const userData = userDoc.data();
+            // Puede haber documentos duplicados (mismo email, distinto ID: por email vs por firebaseUID).
+            // Elegimos el que tenga MÁS campos completos (sede, horario, programa, nombre).
+            let userDoc = querySnapshot.docs[0];
+            let userData = userDoc.data();
+            console.log('🐞 DOCS para', currentUser.email, ':', querySnapshot.docs.map(d => ({ id: d.id, sede: d.data().sede, horario: d.data().horario, programa: d.data().programa, firebaseUID: d.data().firebaseUID })));
+
+            let mejorDoc = userDoc;
+            let mejorScore = scoreUsuario(userData);
+            for (const d of querySnapshot.docs) {
+                const score = scoreUsuario(d.data());
+                if (score > mejorScore) {
+                    mejorScore = score;
+                    mejorDoc = d;
+                }
+            }
+            if (mejorDoc.id !== userDoc.id) {
+                console.log('🔄 Usando documento más completo:', mejorDoc.id);
+                userDoc = mejorDoc;
+                userData = userDoc.data();
+            }
 
             // Verificar si el estado ha cambiado a graduado o retirado
             const nuevoEstado = userData.status || 'active';
@@ -7906,16 +7936,32 @@ async function cargarEvaluacionesParaCalificaciones(estudianteEmail) {
 
 async function loadIndividualActivities(email) {
     try {
-        // Obtener todas las entregas del estudiante y filtrar en cliente para evitar problemas con índices
-        const entregasQuery = query(collection(db, 'entregas'), where('estudianteId', '==', email));
-        const entregasSnapshot = await getDocs(entregasQuery);
+        // Obtener todas las entregas del estudiante (manuales e interactivas)
+        const [entregasSnapshot, entregasIASnapshot] = await Promise.all([
+            getDocs(query(collection(db, 'entregas'), where('estudianteId', '==', email))),
+            getDocs(query(collection(db, 'entregas_interactivas'), where('estudianteId', '==', email)))
+        ]);
 
         // Filtrar entregas calificadas en el cliente
         const entregasCalificadas = [];
+        
         entregasSnapshot.forEach(doc => {
             const data = doc.data();
             if (data.calificada) {
-                entregasCalificadas.push(data);
+                entregasCalificadas.push({ ...data, tipo: 'manual' });
+            }
+        });
+        
+        entregasIASnapshot.forEach(doc => {
+            const data = doc.data();
+            if (data.puntaje !== undefined && data.puntaje !== null) {
+                entregasCalificadas.push({ 
+                    ...data, 
+                    tipo: 'interactiva',
+                    calificada: true,
+                    nota: data.puntaje,
+                    fechaCalificacion: data.fecha
+                });
             }
         });
 
@@ -7937,6 +7983,7 @@ async function loadIndividualActivities(email) {
                         <thead style="background: #f8f9fa;">
                             <tr>
                                 <th style="padding: 1rem; text-align: left; border-bottom: 2px solid #e2e8f0; font-weight: 600; color: #1e3a8a;">Actividad</th>
+                                <th style="padding: 1rem; text-align: center; border-bottom: 2px solid #e2e8f0; font-weight: 600; color: #1e3a8a;">Tipo</th>
                                 <th style="padding: 1rem; text-align: center; border-bottom: 2px solid #e2e8f0; font-weight: 600; color: #1e3a8a;">Nota (0-100)</th>
                                 <th style="padding: 1rem; text-align: center; border-bottom: 2px solid #e2e8f0; font-weight: 600; color: #1e3a8a;">Nota Escala (0-5)</th>
                                 <th style="padding: 1rem; text-align: left; border-bottom: 2px solid #e2e8f0; font-weight: 600; color: #1e3a8a;">Comentario</th>
@@ -7948,13 +7995,27 @@ async function loadIndividualActivities(email) {
 
         entregasCalificadas.forEach(entrega => {
             const notaEscala = (entrega.nota / 100) * 5;
+            const tipoIcon = entrega.tipo === 'interactiva' ? '🤖 IA' : '📝 Manual';
+            const tipoColor = entrega.tipo === 'interactiva' ? '#8b5cf6' : '#6366f1';
+            
             html += `
                             <tr>
-                                <td style="padding: 0.75rem; border-bottom: 1px solid #e2e8f0;">${entrega.titulo || entrega.actividadTitulo || 'Actividad'}</td>
-                                <td style="padding: 0.75rem; text-align: center; border-bottom: 1px solid #e2e8f0;">${entrega.nota}/100</td>
+                                <td style="padding: 0.75rem; border-bottom: 1px solid #e2e8f0;">
+                                    <strong>${entrega.actividadTitulo || entrega.titulo || 'Actividad'}</strong>
+                                </td>
+                                <td style="padding: 0.75rem; text-align: center; border-bottom: 1px solid #e2e8f0;">
+                                    <span style="background: ${tipoColor}; color: white; padding: 4px 12px; border-radius: 20px; font-size: 0.75rem; font-weight: 600;">
+                                        ${tipoIcon}
+                                    </span>
+                                </td>
+                                <td style="padding: 0.75rem; text-align: center; border-bottom: 1px solid #e2e8f0;">
+                                    <strong style="color: ${entrega.nota >= 70 ? '#10b981' : '#ef4444'};">
+                                        ${entrega.nota}/100
+                                    </strong>
+                                </td>
                                 <td style="padding: 0.75rem; text-align: center; border-bottom: 1px solid #e2e8f0;">${notaEscala.toFixed(1)}/5</td>
-                                <td style="padding: 0.75rem; border-bottom: 1px solid #e2e8f0;">${entrega.comentario || '-'}</td>
-                                <td style="padding: 0.75rem; text-align: center; border-bottom: 1px solid #e2e8f0;">${entrega.fechaCalificacion ? new Date(entrega.fechaCalificacion).toLocaleDateString() : '-'}</td>
+                                <td style="padding: 0.75rem; border-bottom: 1px solid #e2e8f0;">${entrega.comentario || entrega.detalles ? 'Ver detalles' : '-'}</td>
+                                <td style="padding: 0.75rem; text-align: center; border-bottom: 1px solid #e2e8f0;">${entrega.fechaCalificacion ? new Date(entrega.fechaCalificacion).toLocaleDateString() : (entrega.fecha ? new Date(entrega.fecha).toLocaleDateString() : '-')}</td>
                             </tr>
             `;
         });
@@ -7978,8 +8039,10 @@ async function loadIndividualActivities(email) {
 
 async function loadActividadesGrades(email) {
     try {
-        const entregasQuery = query(collection(db, 'entregas'), where('estudianteId', '==', email));
-        const entregasSnapshot = await getDocs(entregasQuery);
+        const [entregasSnapshot, entregasIASnapshot] = await Promise.all([
+            getDocs(query(collection(db, 'entregas'), where('estudianteId', '==', email))),
+            getDocs(query(collection(db, 'entregas_interactivas'), where('estudianteId', '==', email)))
+        ]);
         
         const actividadesGrades = [];
         let totalScore = 0;
@@ -7992,9 +8055,25 @@ async function loadActividadesGrades(email) {
                     titulo: entrega.titulo || 'Actividad',
                     nota: entrega.nota || 0,
                     comentario: entrega.comentario || '',
-                    fecha: entrega.fechaCalificacion || entrega.fecha
+                    fecha: entrega.fechaCalificacion || entrega.fecha,
+                    tipo: 'manual'
                 });
                 totalScore += parseFloat(entrega.nota || 0);
+                gradedCount++;
+            }
+        });
+        
+        entregasIASnapshot.forEach(doc => {
+            const entrega = doc.data();
+            if (entrega.puntaje !== undefined && entrega.puntaje !== null) {
+                actividadesGrades.push({
+                    titulo: entrega.titulo || 'Actividad Interactiva',
+                    nota: entrega.puntaje || 0,
+                    comentario: entrega.aprobado ? 'Aprobado' : 'No aprobado',
+                    fecha: entrega.fecha,
+                    tipo: 'interactiva'
+                });
+                totalScore += parseFloat(entrega.puntaje || 0);
                 gradedCount++;
             }
         });
@@ -8007,15 +8086,19 @@ async function loadActividadesGrades(email) {
             } else {
                 container.innerHTML = actividadesGrades.map(grade => `
                     <div class="grade-item">
-                        <span class="grade-label">${grade.titulo}</span>
-                        <span class="grade-value">${grade.nota}/10</span>
+                        <span class="grade-label">
+                            ${grade.titulo}
+                            ${grade.tipo === 'interactiva' ? '<span style="background: #8b5cf6; color: white; padding: 2px 8px; border-radius: 12px; font-size: 0.7rem; margin-left: 8px;">IA</span>' : ''}
+                        </span>
+                        <span class="grade-value" style="color: ${grade.nota >= 70 ? '#10b981' : '#ef4444'}; font-weight: 700;">
+                            ${grade.nota}/100
+                        </span>
+                        ${grade.comentario ? `
+                        <div class="grade-comment">
+                            <p>${grade.comentario}</p>
+                        </div>
+                        ` : ''}
                     </div>
-                    ${grade.comentario ? `
-                    <div class="grade-comment">
-                        <h4>Comentarios</h4>
-                        <p>${grade.comentario}</p>
-                    </div>
-                    ` : ''}
                 `).join('');
             }
         }
@@ -9363,7 +9446,8 @@ function openImageModal(imageUrl, title) {
     window.toggleBookmarkFromViewer = toggleBookmarkFromViewer;
     window.downloadClaseFromViewer = downloadClaseFromViewer;
     window.verificarPagosYAcceder = verificarPagosYAcceder;
-        
-    } catch (error) {
-        console.error('Error initializing Firebase:', error);
-    }
+}
+
+catch (error) {
+    console.error('Error initializing Firebase:', error);
+}
