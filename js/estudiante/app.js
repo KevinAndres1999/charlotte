@@ -402,13 +402,14 @@ function loadStudentInfo() {
     const userSedeEl = document.getElementById('userSede');
     const welcomeNameEl = document.getElementById('welcomeName');
     
-    if (userNameEl) userNameEl.textContent = currentUser.name;
-    if (studentNameEl) studentNameEl.textContent = currentUser.name;
+    const safeName = currentUser.name || currentUser.nombre || ('Estudiante ' + (currentUser.email ? currentUser.email.split('@')[0] : ''));
+    if (userNameEl) userNameEl.textContent = safeName;
+    if (studentNameEl) studentNameEl.textContent = safeName;
     if (programBadgeEl) programBadgeEl.textContent = currentUser.programa;
     if (userEmailEl) userEmailEl.textContent = currentUser.email;
     if (userProgramEl) userProgramEl.textContent = currentUser.programa;
     if (userSedeEl) userSedeEl.textContent = currentUser.sede;
-    if (welcomeNameEl) welcomeNameEl.textContent = currentUser.name;
+    if (welcomeNameEl) welcomeNameEl.textContent = safeName;
 }
 
 function filterByUserAccess(items, reintentosDisponibles = []) {
@@ -7764,6 +7765,7 @@ function actualizarScoreModulo(moduloNum) {
     const actividadesEl = document.getElementById(`${moduloId}Actividades`);
     const evaluacionesEl = document.getElementById(`${moduloId}Evaluaciones`);
     const practicaEl = document.getElementById(`${moduloId}Practica`);
+    const feriaEl = document.getElementById(`${moduloId}Feria`);
     const scoreEl = document.getElementById(`${moduloId}ScoreMain`);
     const progressEl = document.getElementById(`${moduloId}ProgressFill`);
     const percentEl = document.getElementById(`${moduloId}ProgressPercent`);
@@ -7771,8 +7773,9 @@ function actualizarScoreModulo(moduloNum) {
     const actividades = parseFloat(actividadesEl?.textContent || '0') || 0;
     const evaluaciones = parseFloat(evaluacionesEl?.textContent || '0') || 0;
     const practica = parseFloat(practicaEl?.textContent || '0') || 0;
+    const feria = parseFloat(feriaEl?.textContent || '0') || 0;
 
-    const total = actividades + evaluaciones + practica;
+    const total = ((practica + evaluaciones + feria) < 9 ? (practica + evaluaciones + feria + actividades) : (practica + evaluaciones + feria));
     const maxScore = 6.0; // Máximo posible (2 puntos por cada categoría)
     const percentage = Math.min((total / maxScore) * 100, 100);
 
@@ -7936,6 +7939,10 @@ function renderModulosCalificaciones() {
                         <span class="new-grade-label">Práctica</span>
                         <span class="new-grade-value" id="${modulo.id}Practica">0.0</span>
                     </div>
+                    <div class="new-grade-item">
+                        <span class="new-grade-label">Feria</span>
+                        <span class="new-grade-value" id="${modulo.id}Feria">0.0</span>
+                    </div>
                 </div>
 
                 <div class="new-grade-card-footer">
@@ -7985,21 +7992,101 @@ async function loadCalificaciones() {
     renderModulosCalificaciones();
     
     try {
-        // Cargar calificaciones específicas por módulo
-        const modulosQuery = query(collection(db, 'calificaciones_modulos'), where('estudianteId', '==', currentUser.email));
-        const modulosSnapshot = await getDocs(modulosQuery);
+        const [modulosSnapshot, entregasSnapshot, evaluacionesSnapshot, actividadesGlobalSnapshot, entregasIASnapshot] = await Promise.all([
+            getDocs(query(collection(db, 'calificaciones_modulos'), where('estudianteId', '==', currentUser.email))),
+            getDocs(query(collection(db, 'entregas'), where('estudianteId', '==', currentUser.email))),
+            getDocs(query(collection(db, 'resultados_evaluaciones'), where('estudianteId', '==', currentUser.email))),
+            getDocs(collection(db, 'activities')),
+            getDocs(query(collection(db, 'entregas_interactivas'), where('estudianteId', '==', currentUser.email)))
+        ]);
 
-        // Crear mapa de calificaciones por módulo
+        const actividadesIASnapshot = await getDocs(collection(db, 'actividades_interactivas'));
+
         const modulosCalif = {};
         modulosSnapshot.forEach(doc => {
             const data = doc.data();
             modulosCalif[data.modulo] = data;
         });
 
-        // Guardar las calificaciones de evaluaciones existentes para usarlas después
+        const actividadesById = {};
+        actividadesGlobalSnapshot.forEach(doc => {
+            const data = doc.data();
+            actividadesById[doc.id] = data;
+        });
+        actividadesIASnapshot.forEach(doc => {
+            const data = doc.data();
+            actividadesById[doc.id] = data;
+        });
+
+        const entregas = entregasSnapshot.docs.map(doc => doc.data()).filter(e => e.calificada);
+        const entregasIA = entregasIASnapshot.docs.map(doc => doc.data()).filter(e => e.puntaje !== undefined && e.puntaje !== null);
+        const evaluaciones = evaluacionesSnapshot.docs.map(doc => doc.data()).filter(e => e.calificada);
+
+        const actividadesPorModulo = {};
+        const evaluacionesPorModulo = {};
+
+        entregas.forEach(entrega => {
+            const actividadId = entrega.actividadId || entrega.actividad;
+            const actividad = actividadesById[actividadId];
+            if (!actividad || !actividad.modulo) return;
+            let moduloKey = actividad.modulo;
+            if (typeof moduloKey === 'number') {
+                moduloKey = `modulo${moduloKey}`;
+            } else if (typeof moduloKey === 'string' && !moduloKey.startsWith('modulo')) {
+                moduloKey = `modulo${moduloKey}`;
+            }
+            if (!actividadesPorModulo[moduloKey]) actividadesPorModulo[moduloKey] = { total: 0, count: 0 };
+            actividadesPorModulo[moduloKey].total += parseFloat(entrega.nota ?? entrega.calificacion ?? entrega.puntaje ?? 0);
+            actividadesPorModulo[moduloKey].count++;
+        });
+
+        entregasIA.forEach(entrega => {
+            const actividadId = entrega.actividadId || entrega.actividad;
+            const actividad = actividadesById[actividadId];
+            if (!actividad || !actividad.modulo) return;
+            let moduloKey = actividad.modulo;
+            if (typeof moduloKey === 'number') {
+                moduloKey = `modulo${moduloKey}`;
+            } else if (typeof moduloKey === 'string' && !moduloKey.startsWith('modulo')) {
+                moduloKey = `modulo${moduloKey}`;
+            }
+            if (!actividadesPorModulo[moduloKey]) actividadesPorModulo[moduloKey] = { total: 0, count: 0 };
+            actividadesPorModulo[moduloKey].total += parseFloat(entrega.puntaje ?? 0);
+            actividadesPorModulo[moduloKey].count++;
+        });
+
+        console.log('📥 Entregas manuales calificadas encontradas:', entregas.length);
+        console.log('📥 Entregas interactivas con puntaje encontradas:', entregasIA.length);
+        console.log('🧮 actividadesPorModulo procesado:', actividadesPorModulo);
+
+        Object.keys(actividadesPorModulo).forEach(moduloKey => {
+            const data = actividadesPorModulo[moduloKey];
+            actividadesPorModulo[moduloKey] = data.count > 0 ? ((data.total / data.count) / 100) * 0.5 : 0;
+        });
+
+        console.log('🧮 actividadesPorModulo convertido a escala:', actividadesPorModulo);
+
+        evaluaciones.forEach(resultado => {
+            const modulo = resultado.modulo || 'modulo3';
+            let moduloKey = modulo;
+            if (typeof moduloKey === 'number') {
+                moduloKey = `modulo${moduloKey}`;
+            } else if (typeof moduloKey === 'string' && !moduloKey.startsWith('modulo')) {
+                moduloKey = `modulo${moduloKey}`;
+            }
+            if (!evaluacionesPorModulo[moduloKey]) evaluacionesPorModulo[moduloKey] = { total: 0, count: 0 };
+            const notaEscala2 = ((resultado.calificacionRecalculada || resultado.calificacion || 0) / 100) * 2;
+            evaluacionesPorModulo[moduloKey].total += notaEscala2;
+            evaluacionesPorModulo[moduloKey].count++;
+        });
+
+        Object.keys(evaluacionesPorModulo).forEach(moduloKey => {
+            const data = evaluacionesPorModulo[moduloKey];
+            evaluacionesPorModulo[moduloKey] = data.count > 0 ? data.total / data.count : 0;
+        });
+
         window.calificacionesEvaluacionesGuardadas = {};
 
-        // Definir módulos según programa para actualizar datos
         const programa = (currentUser.programa || '').toLowerCase();
         let modulos = [];
 
@@ -8026,25 +8113,28 @@ async function loadCalificaciones() {
             ];
         }
 
-        // Actualizar UI de módulos con calificaciones específicas
         modulos.forEach(modulo => {
             const moduloData = modulosCalif[modulo.id] || {};
-
-            const actividades = moduloData.actividades || 0;
-            const evaluacionesGuardadas = moduloData.evaluaciones || 0;
+            const actividades = actividadesPorModulo[modulo.id] ?? moduloData.actividades ?? 0;
+            const evaluaciones = evaluacionesPorModulo[modulo.id] ?? moduloData.evaluaciones ?? 0;
             const practica = moduloData.practica || 0;
+            const feria = moduloData.feria || 0;
 
-            // Guardar las evaluaciones existentes
-            window.calificacionesEvaluacionesGuardadas[modulo.id] = evaluacionesGuardadas;
+            window.calificacionesEvaluacionesGuardadas[modulo.id] = evaluaciones;
 
-            // Actualizar elementos de la UI
             const actividadesEl = document.getElementById(`${modulo.id}Actividades`);
             const evaluacionesEl = document.getElementById(`${modulo.id}Evaluaciones`);
             const practicaEl = document.getElementById(`${modulo.id}Practica`);
+            const feriaEl = document.getElementById(`${modulo.id}Feria`);
 
             if (actividadesEl) actividadesEl.textContent = actividades.toFixed(1);
-            if (evaluacionesEl) evaluacionesEl.textContent = evaluacionesGuardadas.toFixed(1);
+            if (evaluacionesEl) evaluacionesEl.textContent = evaluaciones.toFixed(1);
             if (practicaEl) practicaEl.textContent = practica.toFixed(1);
+            if (feriaEl) feriaEl.textContent = feria.toFixed(1);
+
+            if (modulo.id === 'modulo1') {
+                console.log(`🟢 Render modulo1 -> actividades=${actividades}, evaluaciones=${evaluaciones}, moduloData=`, moduloData);
+            }
         });
 
     } catch (error) {
@@ -8401,31 +8491,21 @@ async function loadPracticaGrade(email) {
 }
 
 function calculateTotalGrade() {
-    // Obtener valores actuales
     const actividadesScore = parseFloat(document.getElementById('actividadesTotalScore').textContent || '0');
     const evaluacionesScore = parseFloat(document.getElementById('evaluacionesTotalScore').textContent || '0');
     const practicaScore = parseFloat(document.getElementById('practicaScore').textContent || '0');
+    const feriaScore = parseFloat(document.getElementById('feriaScore').textContent || '0');
     
-    // Calcular ponderaciones según el sistema requerido
-    // Actividades: 0.5 puntos cada una (máximo por actividad)
-    // Evaluaciones: 2 puntos en total
-    // Evaluación práctica: 8 puntos
+    const actividadesPonderado = actividadesScore * 0.5;
+    const evaluacionesPonderado = evaluacionesScore * 2.0;
+    const practicaPonderado = practicaScore;
+    const feriaPonderado = feriaScore;
     
-    // Para simplificar, asumimos que hay actividades y evaluaciones que contribuyen
-    // En un sistema real, esto debería basarse en el número real de actividades/evaluaciones
+    const totalPonderado = ((practicaPonderado + evaluacionesPonderado + feriaPonderado) < 9 ? (practicaPonderado + evaluacionesPonderado + feriaPonderado + actividadesPonderado) : (practicaPonderado + evaluacionesPonderado + feriaPonderado));
+    const totalScore = totalPonderado;
     
-    // Por ahora, calculamos un promedio simple y aplicamos las ponderaciones
-    const actividadesPonderado = actividadesScore * 0.5; // 0.5 pts por actividad (promedio)
-    const evaluacionesPonderado = evaluacionesScore * 2.0; // 2 pts en total
-    const practicaPonderado = practicaScore; // Ya está en escala de 8 puntos
-    
-    const totalPonderado = actividadesPonderado + evaluacionesPonderado + practicaPonderado;
-    const totalScore = totalPonderado; // El total ya está en la escala correcta
-    
-    // Actualizar elementos
-    document.getElementById('actividadesPonderado').textContent = actividadesPonderado.toFixed(1);
-    document.getElementById('evaluacionesPonderado').textContent = evaluacionesPonderado.toFixed(1);
-    document.getElementById('practicaPonderado').textContent = practicaPonderado.toFixed(1);
+    const totalEl = document.getElementById('totalFinalScore');
+    if (totalEl) totalEl.textContent = totalScore.toFixed(1);
     document.getElementById('totalPonderado').textContent = totalPonderado.toFixed(1);
     document.getElementById('totalScore').textContent = totalScore.toFixed(1);
 }

@@ -8212,7 +8212,7 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                                 <h4><i class="fas fa-info-circle"></i> Información General</h4>
                                 <div class="form-group" style="border: 1px solid #e2e8f0; padding: 10px; margin-bottom: 10px; border-radius: 8px;">
                                     <label for="evaluacionTitle">Título de la Evaluación</label>
-                                    <input type="text" id="evaluacionTitle" placeholder="Ej: Evaluación Final de Técnicas Avanzadas" required>
+                                    <input type="text" id="evaluacionTitle" placeholder="Ej: Evaluación Final de Técnicas Avanzadas">
                                 </div>
                                 <div class="form-group" style="border: 1px solid #e2e8f0; padding: 10px; margin-bottom: 10px; border-radius: 8px;">
                                     <label for="evaluacionDesc">Descripción</label>
@@ -8318,9 +8318,9 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                         </div>
 
                         <div class="submit-section">
-                            <button type="button" class="btn-submit-quiz" onclick="submitEvaluacion()">
-                                <i class="fas fa-arrow-right"></i> Siguiente
-                            </button>
+        <button type="button" class="btn-submit-quiz" onclick="try{console.log('[evaluacion] button clicked');if(typeof window.submitEvaluacion==='function'){window.submitEvaluacion();}else{console.error('submitEvaluacion not found');alert('Error: función no cargada');}}catch(e){console.error(e);alert('Error: '+e.message);}">
+            <i class="fas fa-arrow-right"></i> Siguiente
+        </button>
                         </div>
                     </form>
                 </div>
@@ -10312,25 +10312,33 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
         function agregarPreguntaEvaluacion() {
             if (!validateAllQuestions('evaluacion')) return;
             const container = document.getElementById('evaluacionQuestionsContainer');
-            const questionDiv = createQuestionElement();
+            const questionDiv = createQuestionElement('evaluacion');
             container.appendChild(questionDiv);
         }
 
-        function createQuestionElement() {
+        function createQuestionElement(mode = 'cuestionario') {
             const div = document.createElement('div');
             div.className = 'question-item-premium';
+            const opciones = mode === 'evaluacion'
+                ? `<option value="multiple">🔘 Opción Múltiple</option>
+                   <option value="verdadero_falso">✅ Verdadero / Falso</option>
+                   <option value="completar">✏️ Completar Espacios</option>
+                   <option value="relacionar">🔗 Relacionar</option>
+                   <option value="clasificar">📂 Clasificar</option>
+                   <option value="ordenar">🔢 Ordenar Pasos</option>`
+                : `<option value="multiple">🔘 Opción Múltiple</option>
+                   <option value="verdadero_falso">✅ Verdadero / Falso</option>
+                   <option value="completar">✏️ Completar Espacios</option>
+                   <option value="relacionar">🔗 Relacionar</option>
+                   <option value="clasificar">📂 Clasificar</option>
+                   <option value="ordenar">🔢 Ordenar Pasos</option>
+                   <option value="escritura_libre">📝 Escritura Libre</option>`;
             div.innerHTML = `
                 <div class="question-header-premium">
                     <div class="question-type-selector">
                         <i class="fas fa-question-circle"></i>
-                        <select class="question-type-premium" onchange="toggleQuestionType(this)">
-                            <option value="multiple">🔘 Opción Múltiple</option>
-                            <option value="verdadero_falso">✅ Verdadero / Falso</option>
-                            <option value="completar">✏️ Completar Espacios</option>
-                            <option value="relacionar">🔗 Relacionar</option>
-                            <option value="clasificar">📂 Clasificar</option>
-                            <option value="ordenar">🔢 Ordenar Pasos</option>
-                            <option value="escritura_libre">📝 Escritura Libre</option>
+                        <select class="question-type-premium" onchange="toggleQuestionType(this, '${mode}')">
+                            ${opciones}
                         </select>
                     </div>
                     <button type="button" class="btn-remove-question" onclick="removeQuestion(this)">
@@ -15435,7 +15443,7 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                     const actividadDoc = await getDoc(doc(db, 'activities', entrega.actividadId));
                     if (actividadDoc.exists) {
                         const actividad = actividadDoc.data();
-                        const moduloKey = `modulo${actividad.modulo}`;
+                            const moduloKey = actividad.modulo;
 
                         // Convertir calificación de 0-100 a escala de 0-0.5 para actividades (valor máximo por actividad)
                         const califActividades = (calificacion / 100) * 0.5;
@@ -15480,22 +15488,128 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
             document.getElementById('entregaModal').style.display = 'none';
         }
 
-        // Función para enviar evaluación con confirmación
-        function submitEvaluacion() {
-            if (confirm('¿Estás seguro de que quieres publicar esta evaluación?')) {
-                document.getElementById('evaluacionForm').requestSubmit();
+        async function handleEvaluacionSubmit() {
+            console.log('[evaluacion] handleEvaluacionSubmit START');
+            const title = document.getElementById('evaluacionTitle')?.value?.trim() || '';
+            const desc = document.getElementById('evaluacionDesc')?.value?.trim() || '';
+            const programa = document.getElementById('evaluacionPrograma')?.value || '';
+            const sedesSeleccionadas = Array.from(document.querySelectorAll('input[name="evaluacionSedes"]:checked')).map(cb => cb.value);
+            const horariosSeleccionados = Array.from(document.querySelectorAll('input[name="evaluacionHorarios"]:checked')).map(cb => cb.value);
+            const tiempo = document.getElementById('evaluacionTiempo')?.value || '';
+            const fechaInicio = document.getElementById('evaluacionFechaInicio')?.value || '';
+            const fechaFin = document.getElementById('evaluacionFechaFin')?.value || '';
+            console.log('[evaluacion] form values', { title, programa, sedes: sedesSeleccionadas.length, horarios: horariosSeleccionados.length, tiempo, fechaInicio, fechaFin });
+
+            if (!title) return alert('Ingresa un título para la evaluación');
+
+            if (fechaInicio && fechaFin && new Date(fechaInicio) >= new Date(fechaFin)) {
+                return alert('La fecha de inicio debe ser anterior a la fecha de fin.');
             }
+
+            if (!programa) return alert('Selecciona un programa');
+            if (sedesSeleccionadas.length === 0) return alert('Selecciona al menos una sede');
+            if (horariosSeleccionados.length === 0) return alert('Selecciona al menos un horario');
+
+            let visiblePara = [];
+            sedesSeleccionadas.forEach(sede => {
+                horariosSeleccionados.forEach(horario => {
+                    visiblePara.push(`${sede}-${horario}`);
+                });
+            });
+
+            let questions = [];
+            if (currentEvaluationMode === 'manual') {
+                questions = collectQuestions('evaluacion');
+                if (questions.length === 0) return alert('Agrega al menos una pregunta');
+            } else if (currentEvaluationMode === 'select') {
+                questions = await getSelectedQuestions();
+                if (questions.length === 0) return alert('Selecciona al menos una pregunta de los cuestionarios');
+            } else if (currentEvaluationMode === 'auto') {
+                const cuestionarioId = document.getElementById('autoCuestionario')?.value || '';
+                const numPreguntas = parseInt(document.getElementById('autoNumPreguntas')?.value || '0', 10);
+                const generarAleatorio = document.getElementById('autoGenerarAleatorio')?.checked || false;
+
+                if (!cuestionarioId) return alert('Selecciona un cuestionario');
+                if (!numPreguntas || numPreguntas < 1) return alert('Por favor, especifica el número de preguntas que deseas incluir en la evaluación (mínimo 1)');
+
+                const cuestionarioDoc = await getDoc(doc(db, 'cuestionarios', cuestionarioId));
+                const cuestionarioData = cuestionarioDoc.data();
+                const preguntasDisponibles = cuestionarioData.preguntas ? cuestionarioData.preguntas.length : 0;
+
+                if (numPreguntas > preguntasDisponibles) {
+                    return alert(`El cuestionario solo tiene ${preguntasDisponibles} preguntas. No puedes solicitar ${numPreguntas}.`);
+                }
+
+                if (generarAleatorio) {
+                    questions = [];
+                    const evaluacionPreviewData = {
+                        titulo: title,
+                        descripcion: desc,
+                        programa: programa,
+                        sedes: sedesSeleccionadas,
+                        horarios: horariosSeleccionados,
+                        visiblePara: visiblePara,
+                        visible: true,
+                        tiempoLimite: tiempo ? parseInt(tiempo, 10) : null,
+                        fechaInicio: fechaInicio || null,
+                        fechaFin: fechaFin || null,
+                        preguntas: [],
+                        cuestionarioId: cuestionarioId,
+                        numPreguntasAleatorias: numPreguntas,
+                        generarPreguntasAleatorias: true
+                    };
+                    showEvaluacionPreview(evaluacionPreviewData);
+                    return;
+                }
+
+                questions = await getRandomQuestions(cuestionarioId, numPreguntas);
+                console.log(`Preguntas obtenidas: ${questions.length} de ${numPreguntas} solicitadas (${preguntasDisponibles} disponibles)`);
+
+                if (questions.length === 0) return alert('No se pudieron obtener preguntas del cuestionario');
+                if (questions.length !== numPreguntas) {
+                    console.warn(`Se solicitaron ${numPreguntas} preguntas pero se obtuvieron ${questions.length}`);
+                }
+            }
+
+            showEvaluacionPreview({
+                titulo: title,
+                descripcion: desc,
+                programa: programa,
+                sedes: sedesSeleccionadas,
+                horarios: horariosSeleccionados,
+                visiblePara: visiblePara,
+                visible: true,
+                tiempoLimite: tiempo ? parseInt(tiempo, 10) : null,
+                fechaInicio: fechaInicio || null,
+                fechaFin: fechaFin || null,
+                preguntas: questions
+            });
         }
+
+        window.submitEvaluacion = async function() {
+            console.log('[evaluacion] submitEvaluacion START');
+            try {
+                console.log('[evaluacion] calling handleEvaluacionSubmit');
+                await handleEvaluacionSubmit();
+                console.log('[evaluacion] handleEvaluacionSubmit END');
+            } catch (err) {
+                console.error('[evaluacion] submitEvaluacion ERROR:', err);
+                alert('Error: ' + (err.message || 'Verifica los datos'));
+            }
+        };
+
         let currentEvaluationMode = 'manual';
         function setEvaluationMode(mode) {
             currentEvaluationMode = mode;
-            selectedQuestions = []; // Reiniciar selecciones al cambiar modo
+            selectedQuestions = [];
             const manualBtn = document.getElementById('manualModeBtn');
             const selectBtn = document.getElementById('selectModeBtn');
             const autoBtn = document.getElementById('autoModeBtn');
             const manualBuilder = document.getElementById('manualQuestionsBuilder');
             const selectBuilder = document.getElementById('selectQuestionsBuilder');
             const autoBuilder = document.getElementById('autoQuestionsBuilder');
+
+            if (!manualBtn || !selectBtn || !autoBtn || !manualBuilder || !selectBuilder || !autoBuilder) return;
 
             if (mode === 'manual') {
                 manualBtn.classList.add('active');
@@ -15511,7 +15625,7 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                 manualBuilder.style.display = 'none';
                 selectBuilder.style.display = 'block';
                 autoBuilder.style.display = 'none';
-                loadCuestionariosForSelection();
+                if (typeof loadCuestionariosForSelection === 'function') loadCuestionariosForSelection();
             } else if (mode === 'auto') {
                 autoBtn.classList.add('active');
                 manualBtn.classList.remove('active');
@@ -15519,9 +15633,11 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                 manualBuilder.style.display = 'none';
                 selectBuilder.style.display = 'none';
                 autoBuilder.style.display = 'block';
-                loadCuestionariosForAuto();
+                if (typeof loadCuestionariosForAuto === 'function') loadCuestionariosForAuto();
             }
         }
+
+        window.setEvaluationMode = setEvaluationMode;
 
         // Función para cambiar modo en cuestionarios
         function setCuestionarioMode(mode) {
@@ -16365,13 +16481,18 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
         // Función para obtener preguntas seleccionadas
         async function getSelectedQuestions() {
             const questions = [];
+            const openTypes = new Set(['escritura_libre', 'open']);
             for (const key of selectedQuestions) {
                 const [cuestionarioId, questionIndex] = key.split('-');
                 try {
                     const cuestionarioDoc = await getDoc(doc(db, 'cuestionarios', cuestionarioId));
                     const data = cuestionarioDoc.data();
                     if (data.preguntas && data.preguntas[questionIndex]) {
-                        questions.push(data.preguntas[questionIndex]);
+                        const q = data.preguntas[questionIndex];
+                        const tipo = (q.tipo || '').toLowerCase();
+                        if (!openTypes.has(tipo)) {
+                            questions.push(q);
+                        }
                     }
                 } catch (error) {
                     console.error('Error getting question:', error);
@@ -16390,8 +16511,13 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
 
                 console.log(`Cuestionario tiene ${allQuestions.length} preguntas totales`);
 
-                // Filtrar solo preguntas que tengan texto válido
-                const validQuestions = allQuestions.filter(q => q && (q.texto || q.pregunta) && (q.texto || q.pregunta).trim());
+                const openTypes = new Set(['escritura_libre', 'open']);
+                const validQuestions = allQuestions.filter(q => {
+                    if (!q || !(q.texto || q.pregunta) || !(q.texto || q.pregunta).trim()) return false;
+                    const tipo = (q.tipo || '').toLowerCase();
+                    if (openTypes.has(tipo)) return false;
+                    return true;
+                });
 
                 console.log(`${validQuestions.length} preguntas válidas encontradas`);
 
@@ -16400,22 +16526,19 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                     return [];
                 }
 
-                // Asegurar que todas las preguntas tengan la propiedad 'texto'
                 const normalizedQuestions = validQuestions.map(q => {
-                    // La respuesta correcta puede estar en 'respuesta', 'correcta' o ninguno
                     const respuestaCorrecta = q.respuesta !== undefined ? q.respuesta : (q.correcta !== undefined ? q.correcta : null);
                     return {
                         texto: q.texto || q.pregunta || `Pregunta sin texto (${validQuestions.indexOf(q) + 1})`,
                         opciones: q.opciones || [],
                         tipo: q.tipo || 'multiple',
-                        respuesta: respuestaCorrecta, // Para compatibilidad con responder-evaluacion
-                        correcta: respuestaCorrecta   // Para compatibilidad con código existente
+                        respuesta: respuestaCorrecta,
+                        correcta: respuestaCorrecta
                     };
                 });
 
                 console.log(`Normalizando ${normalizedQuestions.length} preguntas`);
 
-                // Mezclar y seleccionar
                 const shuffled = normalizedQuestions.sort(() => 0.5 - Math.random());
                 const selected = shuffled.slice(0, Math.min(num, normalizedQuestions.length));
 
@@ -18315,12 +18438,12 @@ REGLAS IMPORTANTES:
         window.filterEntregas = filterEntregas;
         window.viewEntregaDetail = viewEntregaDetail;
         window.closeModal = closeModal;
+
         window.setEvaluationMode = setEvaluationMode;
         window.setCuestionarioMode = setCuestionarioMode;
         window.toggleCuestionarioQuestions = toggleCuestionarioQuestions;
         window.toggleQuestionSelection = toggleQuestionSelection;
-        window.submitEvaluacion = submitEvaluacion;
-        window.calificarEntrega = calificarEntrega;
+        window.closeModal = closeModal;
         window.generarPreguntasAutomaticas = generarPreguntasAutomaticas;
         window.regenerarPreguntas = regenerarPreguntas;
         window.publicarCuestionarioAuto = publicarCuestionarioAuto;
@@ -22931,6 +23054,13 @@ REGLAS ESTRICTAS:
             evaluacionPreviewData = evaluacionData;
             const esAleatorio = evaluacionData.generarPreguntasAleatorias === true;
 
+            const openTypes = new Set(['escritura_libre', 'open']);
+            const safeData = {
+                ...evaluacionData,
+                preguntas: (evaluacionData.preguntas || []).filter(q => !openTypes.has((q.tipo || '').toLowerCase()))
+            };
+            evaluacionPreviewData = safeData;
+
             // Información básica
             document.getElementById('previewEvaluacionTitle').textContent = evaluacionData.titulo;
             document.getElementById('studentTitle').textContent = evaluacionData.titulo;
@@ -22963,7 +23093,14 @@ REGLAS ESTRICTAS:
             switchPreviewTab('overview');
 
             // Mostrar modal
-            document.getElementById('evaluacionPreviewModal').classList.add('active');
+            const modal = document.getElementById('evaluacionPreviewModal');
+            if (modal) {
+                modal.style.display = 'flex';
+                modal.classList.add('active');
+                console.log('[evaluacion] modal shown', modal);
+            } else {
+                console.error('[evaluacion] evaluacionPreviewModal not found');
+            }
         }
 
         window.showEvaluacionPreview = showEvaluacionPreview;
@@ -23496,10 +23633,13 @@ REGLAS ESTRICTAS:
             if (!confirm('¿Estás seguro de que quieres publicar esta evaluación?')) return;
 
             try {
-                await addDoc(collection(db, 'evaluaciones'), {
+                const openTypes = new Set(['escritura_libre', 'open']);
+                const cleaned = {
                     ...evaluacionPreviewData,
+                    preguntas: (evaluacionPreviewData.preguntas || []).filter(q => !openTypes.has((q.tipo || '').toLowerCase())),
                     fechaRegistro: new Date().toISOString()
-                });
+                };
+                await addDoc(collection(db, 'evaluaciones'), cleaned);
 
                 alert('Evaluación publicada exitosamente');
                 closeEvaluacionPreview();
@@ -23578,10 +23718,11 @@ REGLAS ESTRICTAS:
                 }
 
                 // Cargar todos los datos de calificaciones de una vez para optimizar
-                const [entregasSnapshot, evaluacionesSnapshot, practicasSnapshot] = await Promise.all([
+                const [entregasSnapshot, evaluacionesSnapshot, practicasSnapshot, actividadesGlobalSnapshot] = await Promise.all([
                     getDocs(collection(db, 'entregas')),
                     getDocs(collection(db, 'resultados_evaluaciones')),
-                    getDocs(collection(db, 'calificaciones_practicas'))
+                    getDocs(collection(db, 'calificaciones_practicas')),
+                    getDocs(collection(db, 'activities'))
                 ]);
 
                 // Crear mapas para acceso rápido
@@ -23589,14 +23730,43 @@ REGLAS ESTRICTAS:
                 const evaluacionesMap = {};
                 const practicasMap = {};
 
+                // Mapa de actividades por id para obtener su módulo
+                const actividadesById = {};
+                actividadesGlobalSnapshot.forEach(doc => {
+                    const data = doc.data();
+                    actividadesById[doc.id] = data;
+                });
+
                 // Procesar entregas (actividades)
                 entregasSnapshot.forEach(doc => {
                     const entrega = doc.data();
-                    if (entrega.calificada && entrega.tipo === 'actividad') {
-                        const estudianteId = entrega.estudianteId;
-                        if (!actividadesMap[estudianteId]) actividadesMap[estudianteId] = [];
-                        actividadesMap[estudianteId].push(entrega);
-                    }
+                    if (!entrega.calificada) return;
+                    const estudianteId = entrega.estudianteId || doc.id;
+                    if (!actividadesMap[estudianteId]) actividadesMap[estudianteId] = [];
+                    actividadesMap[estudianteId].push(entrega);
+                });
+
+                // Calcular promedio de actividades por módulo
+                const actividadesPorModulo = {};
+                Object.keys(actividadesMap).forEach(estudianteId => {
+                    const entregas = actividadesMap[estudianteId];
+                    const porModulo = {};
+                    entregas.forEach(entrega => {
+                        const actividadId = entrega.actividadId || entrega.actividad;
+                        const actividad = actividadesById[actividadId];
+                        if (actividad && actividad.modulo) {
+                        const moduloKey = actividad.modulo;
+                            if (!porModulo[moduloKey]) porModulo[moduloKey] = { total: 0, count: 0 };
+                            porModulo[moduloKey].total += parseFloat(entrega.calificacion ?? entrega.puntaje ?? 0);
+                            porModulo[moduloKey].count++;
+                        }
+                    });
+                    actividadesPorModulo[estudianteId] = {};
+                    Object.keys(porModulo).forEach(moduloKey => {
+                        const data = porModulo[moduloKey];
+                        const promedio = data.count > 0 ? ((data.total / data.count) / 100) * 0.5 : 0;
+                        actividadesPorModulo[estudianteId][moduloKey] = promedio;
+                    });
                 });
 
                 // Procesar evaluaciones
@@ -23607,6 +23777,27 @@ REGLAS ESTRICTAS:
                         if (!evaluacionesMap[estudianteId]) evaluacionesMap[estudianteId] = [];
                         evaluacionesMap[estudianteId].push(resultado);
                     }
+                });
+
+                // Calcular promedio de evaluaciones por módulo
+                const evaluacionesPorModulo = {};
+                Object.keys(evaluacionesMap).forEach(estudianteId => {
+                    const resultados = evaluacionesMap[estudianteId];
+                    const porModulo = {};
+                    resultados.forEach(resultado => {
+                        const modulo = resultado.modulo || 'modulo3';
+                        const moduloKey = modulo;
+                        if (!porModulo[moduloKey]) porModulo[moduloKey] = { total: 0, count: 0 };
+                        const notaEscala2 = ((resultado.calificacionRecalculada || resultado.calificacion || 0) / 100) * 2;
+                        porModulo[moduloKey].total += notaEscala2;
+                        porModulo[moduloKey].count++;
+                    });
+                    evaluacionesPorModulo[estudianteId] = {};
+                    Object.keys(porModulo).forEach(moduloKey => {
+                        const data = porModulo[moduloKey];
+                        const promedio = data.count > 0 ? data.total / data.count : 0;
+                        evaluacionesPorModulo[estudianteId][moduloKey] = promedio;
+                    });
                 });
 
                 // Procesar prácticas
@@ -23648,28 +23839,32 @@ REGLAS ESTRICTAS:
                                         <th style="padding: 1rem; text-align: left; border-bottom: 2px solid #e2e8f0; font-weight: 600; color: #1e3a8a;" rowspan="2">Programa</th>
                                         <th style="padding: 1rem; text-align: left; border-bottom: 2px solid #e2e8f0; font-weight: 600; color: #1e3a8a;" rowspan="2">Sede</th>
                                         <th style="padding: 1rem; text-align: left; border-bottom: 2px solid #e2e8f0; font-weight: 600; color: #1e3a8a;" rowspan="2">Horario</th>
-                                        <th style="padding: 1rem; text-align: center; border-bottom: 2px solid #e2e8f0; font-weight: 600; color: #1e3a8a;" colspan="4">Panadería</th>
-                                        <th style="padding: 1rem; text-align: center; border-bottom: 2px solid #e2e8f0; font-weight: 600; color: #1e3a8a;" colspan="4">Galletaría</th>
-                                        <th style="padding: 1rem; text-align: center; border-bottom: 2px solid #e2e8f0; font-weight: 600; color: #1e3a8a;" colspan="4">Pastelería</th>
-                                        <th style="padding: 1rem; text-align: center; border-bottom: 2px solid #e2e8f0; font-weight: 600; color: #1e3a8a;" colspan="4">Repostería</th>
+                                        <th style="padding: 1rem; text-align: center; border-bottom: 2px solid #e2e8f0; font-weight: 600; color: #1e3a8a;" colspan="5">Panadería</th>
+                                        <th style="padding: 1rem; text-align: center; border-bottom: 2px solid #e2e8f0; font-weight: 600; color: #1e3a8a;" colspan="5">Galletaría</th>
+                                        <th style="padding: 1rem; text-align: center; border-bottom: 2px solid #e2e8f0; font-weight: 600; color: #1e3a8a;" colspan="5">Pastelería</th>
+                                        <th style="padding: 1rem; text-align: center; border-bottom: 2px solid #e2e8f0; font-weight: 600; color: #1e3a8a;" colspan="5">Repostería</th>
                                         <th style="padding: 1rem; text-align: center; border-bottom: 2px solid #e2e8f0; font-weight: 600; color: #1e3a8a;" rowspan="2">Total Final</th>
                                     </tr>
                                     <tr>
                                         <th style="padding: 0.5rem; text-align: center; font-weight: 500; color: #1e3a8a; font-size: 0.8rem;">Act.<br/>(0.5)</th>
                                         <th style="padding: 0.5rem; text-align: center; font-weight: 500; color: #1e3a8a; font-size: 0.8rem;">Eval.<br/>(2.0)</th>
                                         <th style="padding: 0.5rem; text-align: center; font-weight: 500; color: #1e3a8a; font-size: 0.8rem;">Prác.<br/>(8.0)</th>
+                                        <th style="padding: 0.5rem; text-align: center; font-weight: 500; color: #1e3a8a; font-size: 0.8rem;">Feria<br/>(1.0)</th>
                                         <th style="padding: 0.5rem; text-align: center; font-weight: 500; color: #1e3a8a; font-size: 0.8rem;">Total</th>
                                         <th style="padding: 0.5rem; text-align: center; font-weight: 500; color: #1e3a8a; font-size: 0.8rem;">Act.<br/>(0.5)</th>
                                         <th style="padding: 0.5rem; text-align: center; font-weight: 500; color: #1e3a8a; font-size: 0.8rem;">Eval.<br/>(2.0)</th>
                                         <th style="padding: 0.5rem; text-align: center; font-weight: 500; color: #1e3a8a; font-size: 0.8rem;">Prác.<br/>(8.0)</th>
+                                        <th style="padding: 0.5rem; text-align: center; font-weight: 500; color: #1e3a8a; font-size: 0.8rem;">Feria<br/>(1.0)</th>
                                         <th style="padding: 0.5rem; text-align: center; font-weight: 500; color: #1e3a8a; font-size: 0.8rem;">Total</th>
                                         <th style="padding: 0.5rem; text-align: center; font-weight: 500; color: #1e3a8a; font-size: 0.8rem;">Act.<br/>(0.5)</th>
                                         <th style="padding: 0.5rem; text-align: center; font-weight: 500; color: #1e3a8a; font-size: 0.8rem;">Eval.<br/>(2.0)</th>
                                         <th style="padding: 0.5rem; text-align: center; font-weight: 500; color: #1e3a8a; font-size: 0.8rem;">Prác.<br/>(8.0)</th>
+                                        <th style="padding: 0.5rem; text-align: center; font-weight: 500; color: #1e3a8a; font-size: 0.8rem;">Feria<br/>(1.0)</th>
                                         <th style="padding: 0.5rem; text-align: center; font-weight: 500; color: #1e3a8a; font-size: 0.8rem;">Total</th>
                                         <th style="padding: 0.5rem; text-align: center; font-weight: 500; color: #1e3a8a; font-size: 0.8rem;">Act.<br/>(0.5)</th>
                                         <th style="padding: 0.5rem; text-align: center; font-weight: 500; color: #1e3a8a; font-size: 0.8rem;">Eval.<br/>(2.0)</th>
                                         <th style="padding: 0.5rem; text-align: center; font-weight: 500; color: #1e3a8a; font-size: 0.8rem;">Prác.<br/>(8.0)</th>
+                                        <th style="padding: 0.5rem; text-align: center; font-weight: 500; color: #1e3a8a; font-size: 0.8rem;">Feria<br/>(1.0)</th>
                                         <th style="padding: 0.5rem; text-align: center; font-weight: 500; color: #1e3a8a; font-size: 0.8rem;">Total</th>
                                     </tr>
                                 </thead>
@@ -23691,10 +23886,11 @@ REGLAS ESTRICTAS:
                         const moduloData = modulosCalif[moduloKey] || {};
 
                         // Valores por defecto o existentes
-                        const actividades = moduloData.actividades || 0;
-                        const evaluaciones = moduloData.evaluaciones || 0;
+                        const actividades = actividadesPorModulo[estudianteId]?.[moduloKey] ?? moduloData.actividades ?? 0;
+                        const evaluaciones = evaluacionesPorModulo[estudianteId]?.[moduloKey] ?? moduloData.evaluaciones ?? 0;
                         const practica = moduloData.practica || 0;
-                        const moduloTotal = actividades + evaluaciones + practica;
+                        const feria = moduloData.feria || 0;
+                        const moduloTotal = ((practica + evaluaciones + feria) < 9 ? (practica + evaluaciones + feria + actividades) : (practica + evaluaciones + feria));
 
                         totalFinal += moduloTotal;
 
@@ -23718,7 +23914,19 @@ REGLAS ESTRICTAS:
                                        onchange="updateModuloGrade('${estudianteId}', ${moduloNum}, 'practica', this.value)">
                             </td>
                             <td style="padding: 0.5rem; text-align: center;">
+                                <input type="number" step="0.1" min="0" max="1.0" 
+                                       value="${feria.toFixed(1)}" 
+                                       style="width: 50px; padding: 0.25rem; border: 1px solid #ddd; border-radius: 3px; text-align: center; font-size: 0.8rem;"
+                                       onchange="updateModuloGrade('${estudianteId}', ${moduloNum}, 'feria', this.value)">
+                            </td>
+                            <td style="padding: 0.5rem; text-align: center;">
                                 <span style="background: #f0f8ff; padding: 0.25rem; border-radius: 3px; border: 1px solid #b3d9ff; display: inline-block; min-width: 40px; font-weight: bold; color: #1e40af;">${moduloTotal.toFixed(1)}</span>
+                            </td>
+                            <td style="padding: 0.5rem; text-align: center;">
+                                <input type="number" step="0.1" min="0" max="1.0"
+                                       value="${feria.toFixed(1)}"
+                                       style="width: 50px; padding: 0.25rem; border: 1px solid #ddd; border-radius: 3px; text-align: center; font-size: 0.8rem;"
+                                       onchange="updateModuloGrade('${estudianteId}', ${moduloNum}, 'feria', this.value)">
                             </td>
                         `;
                     }
@@ -24007,7 +24215,11 @@ REGLAS ESTRICTAS:
         }
 
         function calculateTotalGrade(actividades, evaluaciones, practica) {
-            return actividades + evaluaciones + practica;
+            return ((practica + evaluaciones) < 9 ? (practica + evaluaciones + actividades) : (practica + evaluaciones));
+        }
+
+        function calculateModuloTotal(actividades, evaluaciones, practica, feria) {
+            return ((practica + evaluaciones + feria) < 9 ? (practica + evaluaciones + feria + actividades) : (practica + evaluaciones + feria));
         }
 
         async function updatePracticaGrade(estudianteId, nota) {
@@ -24046,7 +24258,7 @@ REGLAS ESTRICTAS:
                 const actividadesGrade = parseFloat(row.querySelector('.actividades-grade').value);
                 const evaluacionesGrade = parseFloat(row.querySelector('.evaluaciones-grade').value);
                 const totalInput = row.querySelector('.total-grade');
-                totalInput.value = (actividadesGrade + evaluacionesGrade + notaNum).toFixed(1);
+                totalInput.value = (((evaluacionesGrade + notaNum) < 9 ? (evaluacionesGrade + notaNum + actividadesGrade) : (evaluacionesGrade + notaNum))).toFixed(1);
 
                 alert('Calificación actualizada exitosamente');
             } catch (error) {
@@ -24080,6 +24292,7 @@ REGLAS ESTRICTAS:
                 let maxValor = 2.0;
                 if (componente === 'actividades') maxValor = 0.5;
                 if (componente === 'practica') maxValor = 8.0;
+                if (componente === 'feria') maxValor = 1.0;
 
                 if (notaNum < 0 || notaNum > maxValor) {
                     alert(`El valor para ${componente} debe estar entre 0 y ${maxValor}`);
@@ -24157,13 +24370,15 @@ REGLAS ESTRICTAS:
                         const actInput = row.cells[baseCol].querySelector('input');
                         const evalInput = row.cells[baseCol + 1].querySelector('input');
                         const pracInput = row.cells[baseCol + 2].querySelector('input');
-                        const totalSpan = row.cells[baseCol + 3].querySelector('span');
+                        const feriaInput = row.cells[baseCol + 3].querySelector('input');
+                        const totalSpan = row.cells[baseCol + 4].querySelector('span');
                         
-                        if (actInput && evalInput && pracInput && totalSpan) {
+                        if (actInput && evalInput && pracInput && feriaInput && totalSpan) {
                             const actVal = parseFloat(actInput.value) || 0;
                             const evalVal = parseFloat(evalInput.value) || 0;
                             const pracVal = parseFloat(pracInput.value) || 0;
-                            const moduloTotal = actVal + evalVal + pracVal;
+                            const feriaVal = parseFloat(feriaInput.value) || 0;
+                            const moduloTotal = ((pracVal + evalVal + feriaVal) < 9 ? (pracVal + evalVal + feriaVal + actVal) : (pracVal + evalVal + feriaVal));
                             
                             totalSpan.textContent = moduloTotal.toFixed(1);
                             totalFinal += moduloTotal;

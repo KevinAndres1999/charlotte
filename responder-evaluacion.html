@@ -95,7 +95,7 @@
         
         .container { max-width: 1200px; margin: 2rem auto; padding: 0 2rem; }
         
-        /* === ESTILOS PARA INTERFAZ DE EVALUACIONES PREMIUM === */
+        /* === ESTILOS PARA INTERFAZ DE CUESTIONARIOS PREMIUM === */
         .cuestionario-detail {
             max-width: none;
         }
@@ -1049,7 +1049,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
 
-            // Cargar evaluación
+            // Cargar cuestionario
             await loadQuiz(quizId);
         } else {
             console.log('No Firebase user - trying session user fallback');
@@ -1074,11 +1074,78 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
 
-            // Cargar evaluación (sin Firebase Auth, pero Firestore lo permitirá)
+            // Cargar cuestionario (sin Firebase Auth, pero Firestore lo permitirá)
             await loadQuiz(quizId);
         }
     });
 });
+
+// =================== FUNCIONES PARA PREGUNTAS ALEATORIAS POR ESTUDIANTE ===================
+function hashString(str) {
+    let hash = 0;
+    for (let i = 0; i < str.length; i++) {
+        const char = str.charCodeAt(i);
+        hash = ((hash << 5) - hash) + char;
+        hash = hash & hash;
+    }
+    return Math.abs(hash);
+}
+
+function seededRandom(seed) {
+    let state = seed;
+    return function() {
+        state = (state * 1664525 + 1013904223) & 0xFFFFFFFF;
+        return (state >>> 0) / 0xFFFFFFFF;
+    };
+}
+
+function fisherYatesShuffle(array, seed) {
+    const rng = seededRandom(seed);
+    const arr = [...array];
+    for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+}
+
+async function generarPreguntasAleatoriasParaEstudiante(cuestionarioId, numPreguntas, estudianteId) {
+    try {
+        const cuestionarioDoc = await getDoc(doc(db, 'cuestionarios', cuestionarioId));
+        if (!cuestionarioDoc.exists()) {
+            console.error('Cuestionario no encontrado:', cuestionarioId);
+            return [];
+        }
+        const data = cuestionarioDoc.data();
+        const allQuestions = data.preguntas || [];
+        const openTypes = new Set(['escritura_libre', 'open']);
+        const validQuestions = allQuestions.filter(q => {
+            if (!q || !(q.texto || q.pregunta) || !(q.texto || q.pregunta).trim()) return false;
+            const tipo = (q.tipo || '').toLowerCase();
+            if (openTypes.has(tipo)) return false;
+            return true;
+        });
+        if (validQuestions.length === 0) return [];
+        const normalizedQuestions = validQuestions.map(q => {
+            const respuestaCorrecta = q.respuesta !== undefined ? q.respuesta : (q.correcta !== undefined ? q.correcta : (q.respuestaCorrecta !== undefined ? q.respuestaCorrecta : null));
+            return {
+                ...q,
+                texto: q.texto || q.pregunta || `Pregunta sin texto`,
+                tipo: q.tipo || 'multiple',
+                respuesta: respuestaCorrecta,
+                correcta: respuestaCorrecta,
+                explicacion: q.explicacion || ''
+            };
+        });
+        const seed = hashString(estudianteId + cuestionarioId + numPreguntas);
+        const shuffled = fisherYatesShuffle(normalizedQuestions, seed);
+        const selected = shuffled.slice(0, Math.min(numPreguntas, normalizedQuestions.length));
+        return selected;
+    } catch (error) {
+        console.error('Error generando preguntas aleatorias:', error);
+        return [];
+    }
+}
 
 // =================== FUNCIONES PARA REVISIÓN DE RESPUESTAS ===================
 async function loadRespuestasParaRevision(quizId, estudianteEmail) {
@@ -1107,7 +1174,7 @@ async function loadRespuestasParaRevision(quizId, estudianteEmail) {
         // Configurar la evaluación para modo revisión
         currentQuiz = {
             id: quizId,
-            titulo: respuestaData.evaluacionInfo?.titulo || 'Evaluación',
+            titulo: respuestaData.evaluacionInfo?.titulo || 'Cuestionario',
             descripcion: respuestaData.evaluacionInfo?.descripcion || 'Sin descripción',
             programa: respuestaData.evaluacionInfo?.programa || 'Sin programa',
             tiempoLimite: respuestaData.evaluacionInfo?.tiempoLimite || 0,
@@ -1172,21 +1239,44 @@ async function loadQuiz(quizId) {
         console.log('Document exists:', docSnap.exists());
         
         if (!docSnap.exists()) {
-            console.log('Quiz not found');
-            showError('Evaluación no encontrada');
-            return;
+            console.log('Evaluación not found in evaluaciones, trying cuestionarios');
+            const fallbackRef = doc(db, 'cuestionarios', quizId);
+            const fallbackSnap = await getDoc(fallbackRef);
+            if (fallbackSnap.exists()) {
+                currentQuiz = { id: fallbackSnap.id, ...fallbackSnap.data() };
+            } else {
+                showError('Evaluación no encontrada');
+                return;
+            }
+        } else {
+            currentQuiz = { id: docSnap.id, ...docSnap.data() };
         }
-
-        currentQuiz = { id: docSnap.id, ...docSnap.data() };
         console.log('Loaded quiz data:', currentQuiz);
         
-        // Verificar intentos realizados
         const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
         if (!currentUser) {
             showError('Usuario no autenticado');
             return;
         }
         
+        if (currentQuiz.generarPreguntasAleatorias && currentQuiz.cuestionarioId) {
+            const preguntasEstudiante = await generarPreguntasAleatoriasParaEstudiante(
+                currentQuiz.cuestionarioId,
+                currentQuiz.numPreguntasAleatorias,
+                currentUser.email
+            );
+            currentQuiz.preguntas = preguntasEstudiante;
+            console.log('Preguntas aleatorias generadas para estudiante:', preguntasEstudiante.length);
+        } else if (Array.isArray(currentQuiz.preguntas) && currentQuiz.preguntas.length > 0) {
+            const openTypes = new Set(['escritura_libre', 'open']);
+            currentQuiz.preguntas = currentQuiz.preguntas.filter(q => {
+                const tipo = (q.tipo || '').toLowerCase();
+                return !openTypes.has(tipo);
+            });
+            console.log('Preguntas de evaluación filtradas (sin abiertas):', currentQuiz.preguntas.length);
+        }
+        
+        // Verificar intentos realizados
         const respuestasQuery = query(
             collection(db, 'respuestasEvaluaciones'), 
             where('estudianteId', '==', currentUser.email),
@@ -1205,7 +1295,7 @@ async function loadQuiz(quizId) {
             const reintentosQuery = query(
                 collection(db, 'reintentosEvaluaciones'), // Usamos la misma colección por ahora
                 where('estudianteId', '==', currentUser.email),
-                where('evaluacionId', '==', quizId) // Buscar por evaluacionId para evaluaciones
+                where('evaluacionId', '==', quizId) // Buscar por evaluacionId para cuestionarios
             );
             const reintentosSnapshot = await getDocs(reintentosQuery);
             
@@ -1327,7 +1417,7 @@ function renderQuiz() {
     console.log('=== QUIZ RENDERING COMPLETE ===');
 }
 
-async function mostrarResultadoPremium(respuestasData, puntosPorCuestionario, puntosOtorgados) {
+async function mostrarResultadoPremium(respuestasData, puntosPorEvaluacion, puntosOtorgados) {
     console.log('Mostrando resultado premium:', respuestasData);
     
     const container = document.getElementById('questionsContainer');
@@ -1398,7 +1488,7 @@ function verRevisionDetallada() {
     renderQuizRevision();
 }
 
-function volverAlCuestionario() {
+function volverAlEvaluacion() {
     const container = document.getElementById('questionsContainer');
     
     // Volver a mostrar la tarjeta de resultado
@@ -1568,14 +1658,9 @@ function renderQuizRevision() {
             const allOk = itemsCorrectos.every((item,i) => item === respOrden[i]);
             statusHtml = allOk ? '<div class="answer-status correct">✅ Orden correcto</div>' : '<div class="answer-status incorrect">❌ Orden incorrecto</div>';
 
-        } else { // escritura_libre / open
-            optionsHtml = `<div class="open-answer-review">
-                <div class="student-answer">
-                    <strong>Tu respuesta:</strong><br>${respuestaEstudiante || 'Sin respuesta'}
-                </div>
-                ${pregunta.rubrica ? `<div class="correct-answer"><strong>Rúbrica:</strong><br>${pregunta.rubrica}</div>` : ''}
-            </div>`;
-            statusHtml = '<div class="answer-status open">📝 Respuesta libre - calificación manual</div>';
+        } else if (tipo === 'escritura_libre' || tipo === 'open') {
+            optionsHtml = '<div class="answer-status open">📝 Las preguntas de respuesta abierta no están permitidas en evaluaciones.</div>';
+            statusHtml = '<div class="answer-status open">📝 No disponible en evaluaciones</div>';
         }
 
         questionCard.innerHTML = `
@@ -1744,6 +1829,14 @@ function renderQuestions() {
                 </div>
             </div>`;
 
+        } else if (tipo === 'escritura_libre' || tipo === 'open') {
+            optionsHtml = `<div class="answer-status open" style="padding:1rem;border-radius:12px;background:#fff3cd;color:#856404;border:1px solid #ffeaa7;">
+                📝 Las preguntas de respuesta abierta no están permitidas en evaluaciones.
+            </div>`;
+        } else if (tipo === 'escritura_libre' || tipo === 'open') {
+            optionsHtml = `<div class="answer-status open" style="padding:1rem;border-radius:12px;background:#fff3cd;color:#856404;border:1px solid #ffeaa7;">
+                📝 Las preguntas de respuesta abierta no están permitidas en evaluaciones.
+            </div>`;
         } else { // escritura_libre / open
             const rubrica = pregunta.rubrica;
             const minLen = pregunta.longitudMinima || 50;
@@ -2234,11 +2327,11 @@ window.submitQuiz = async function(autoSubmit = false) {
 };
 
 async function otorgarPuntosEvaluacion(currentUser) {
-    let puntosPorCuestionario = 25;
+    let puntosPorEvaluacion = 25;
     try {
         const configSnapshot = await getDoc(doc(db, 'configuracion', 'gamificacion'));
         if (configSnapshot.exists()) {
-            puntosPorCuestionario = configSnapshot.data().puntosCuestionario || 25;
+            puntosPorEvaluacion = configSnapshot.data().puntosEvaluacion || 25;
         }
 
         const userId = currentUser.id || currentUser.email;
@@ -2247,14 +2340,14 @@ async function otorgarPuntosEvaluacion(currentUser) {
         await runTransaction(db, async (transaction) => {
             const userDoc = await transaction.get(userRef);
             const currentPuntos = userDoc.exists() ? (userDoc.data().puntos || 0) : 0;
-            const nuevosPuntos = currentPuntos + puntosPorCuestionario;
+            const nuevosPuntos = currentPuntos + puntosPorEvaluacion;
             if (userDoc.exists()) {
                 transaction.update(userRef, { puntos: nuevosPuntos });
             } else {
                 transaction.set(userRef, {
                     email: currentUser.email,
                     nombre: currentUser.nombre || currentUser.name || currentUser.email,
-                    puntos: puntosPorCuestionario,
+                    puntos: puntosPorEvaluacion,
                     fechaCreacion: new Date()
                 });
             }
@@ -2265,7 +2358,7 @@ async function otorgarPuntosEvaluacion(currentUser) {
     }
 }
 
-async function confirmarEnvioCuestionario() {
+async function confirmarEnvioEvaluacion() {
     const pending = sessionStorage.getItem('pendingQuizSubmission');
     if (!pending) {
         window.location.href = 'estudiante.html';
@@ -2331,7 +2424,7 @@ function showSubmitConfirmationModal(respuestasData) {
                 </div>
 
                 <div style="display: flex; gap: 1rem; justify-content: center;">
-                    <button onclick="confirmarEnvioCuestionario()" style="padding: 1rem 2rem; background: linear-gradient(135deg, #667eea, #764ba2); color: white; border: none; border-radius: 12px; font-size: 1rem; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 0.5rem; box-shadow: 0 4px 15px rgba(102,126,234,0.4); transition: all 0.2s;" onmouseover="this.style.transform='translateY(-2px)'; this.style.boxShadow='0 6px 20px rgba(102,126,234,0.5)'" onmouseout="this.style.transform='none'; this.style.boxShadow='0 4px 15px rgba(102,126,234,0.4)'">
+                    <button onclick="confirmarEnvioEvaluacion()" style="padding: 1rem 2rem; background: linear-gradient(135deg, #667eea, #764ba2); color: white; border: none; border-radius: 12px; font-size: 1rem; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 0.5rem; box-shadow: 0 4px 15px rgba(102,126,234,0.4); transition: all 0.2s;" onmouseover="this.style.transform='translateY(-2px)'; this.style.boxShadow='0 6px 20px rgba(102,126,234,0.5)'" onmouseout="this.style.transform='none'; this.style.boxShadow='0 4px 15px rgba(102,126,234,0.4)'">
                         <i class="fas fa-check-circle"></i> Aceptar
                     </button>
                 </div>
@@ -2345,7 +2438,7 @@ function showSubmitConfirmationModal(respuestasData) {
 function cerrarModalConfirmacion() {
     const modal = document.getElementById('submitConfirmModal');
     if (modal) modal.remove();
-    confirmarEnvioCuestionario();
+    confirmarEnvioEvaluacion();
 }
 
 function startTimer() {
@@ -2396,7 +2489,7 @@ function formatTime(seconds) {
 
 // Expose functions to global scope
 window.submitQuiz = submitQuiz;
-window.confirmarEnvioCuestionario = confirmarEnvioCuestionario;
+window.confirmarEnvioEvaluacion = confirmarEnvioEvaluacion;
 window.cerrarModalConfirmacion = cerrarModalConfirmacion;
 window.showSubmitConfirmationModal = showSubmitConfirmationModal;
 window.otorgarPuntosEvaluacion = otorgarPuntosEvaluacion;
