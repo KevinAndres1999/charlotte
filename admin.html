@@ -8327,8 +8327,8 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
             </div>
 
             <!-- Modal de Preview de Evaluación Mejorado -->
-            <div id="evaluacionPreviewModal" class="modal" style="display: none;">
-                <div class="modal-content" style="max-width: 1200px; max-height: 95vh; overflow-y: auto; background: #0a2463;">
+            <div id="evaluacionPreviewModal" class="evaluacion-preview-modal" style="display: none;">
+                <div class="evaluacion-preview-content" style="max-width: 1200px; max-height: 95vh; overflow-y: auto; background: #0a2463;">
                     <div class="modal-header" style="background: rgba(255,255,255,0.95); backdrop-filter: blur(10px); border-bottom: 1px solid rgba(255,255,255,0.2); padding: 2rem;">
                         <div style="display: flex; align-items: center; gap: 1rem;">
                             <div style="background: #4CAF50; color: white; width: 60px; height: 60px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 1.5rem;">
@@ -22963,8 +22963,10 @@ REGLAS ESTRICTAS:
             switchPreviewTab('overview');
 
             // Mostrar modal
-            document.getElementById('evaluacionPreviewModal').style.display = 'block';
+            document.getElementById('evaluacionPreviewModal').classList.add('active');
         }
+
+        window.showEvaluacionPreview = showEvaluacionPreview;
 
         // Función para cambiar entre pestañas
         function switchPreviewTab(tabName) {
@@ -22986,6 +22988,8 @@ REGLAS ESTRICTAS:
             document.getElementById(`tab-${tabName}`).style.color = '#4a5568';
             document.getElementById(`tab-${tabName}`).style.borderBottomColor = '#4CAF50';
         }
+
+        window.switchPreviewTab = switchPreviewTab;
 
         // Función para generar estadísticas de la evaluación
         function generateEvaluationStats(data) {
@@ -23470,15 +23474,20 @@ REGLAS ESTRICTAS:
 
         // Función para cerrar preview
         function closeEvaluacionPreview() {
-            document.getElementById('evaluacionPreviewModal').style.display = 'none';
+            const modal = document.getElementById('evaluacionPreviewModal');
+            if (modal) modal.classList.remove('active');
             evaluacionPreviewData = null;
         }
+
+        window.closeEvaluacionPreview = closeEvaluacionPreview;
 
         // Función para editar preview (volver al formulario)
         function editEvaluacionPreview() {
             closeEvaluacionPreview();
             // El formulario ya tiene los datos, solo cerrar el preview
         }
+
+        window.editEvaluacionPreview = editEvaluacionPreview;
 
         // Función para publicar la evaluación desde el preview
         async function publishEvaluacionPreview() {
