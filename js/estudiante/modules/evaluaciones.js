@@ -86,10 +86,10 @@ async function loadEvaluaciones() {
                         evaluacion.respuestas = misRespuestas;
                         evaluacion.progress = 100;
                         
-                        // Calcular calificación
                         const ultimaRespuesta = misRespuestas[misRespuestas.length - 1];
-                        if (ultimaRespuesta.respuestas && evaluacion.preguntas && typeof recalcularCalificacion === 'function') {
-                            evaluacion.calificacionRecalculada = recalcularCalificacion(ultimaRespuesta.respuestas, evaluacion.preguntas);
+                        const preguntasParaCalificar = (evaluacion.generarPreguntasAleatorias && ultimaRespuesta.preguntas) ? ultimaRespuesta.preguntas : evaluacion.preguntas;
+                        if (ultimaRespuesta.respuestas && preguntasParaCalificar && typeof recalcularCalificacion === 'function') {
+                            evaluacion.calificacionRecalculada = recalcularCalificacion(ultimaRespuesta.respuestas, preguntasParaCalificar);
                         }
                     } else {
                         evaluacion.isCompleted = false;
@@ -310,8 +310,20 @@ async function loadEvaluacionDetail(id) {
                 `;
             }
 
+            let preguntasParaRenderizar = evaluacion.preguntas || [];
+
+            if (puedeResponder && evaluacion.generarPreguntasAleatorias && evaluacion.cuestionarioId && typeof window.generarPreguntasAleatoriasParaEstudiante === 'function') {
+                preguntasParaRenderizar = await window.generarPreguntasAleatoriasParaEstudiante(
+                    evaluacion.cuestionarioId,
+                    evaluacion.numPreguntasAleatorias,
+                    currentUser.email
+                );
+                window._preguntasGeneradasEvaluacion = window._preguntasGeneradasEvaluacion || {};
+                window._preguntasGeneradasEvaluacion[id] = preguntasParaRenderizar;
+            }
+
             if (puedeResponder) {
-                const preguntasHtml = evaluacion.preguntas.map((pregunta, index) => {
+                const preguntasHtml = preguntasParaRenderizar.map((pregunta, index) => {
                     if (pregunta.tipo === 'multiple') {
                         const opciones = pregunta.opciones.map((op, i) => `
                             <label style="display: block; margin: 5px 0;">
@@ -339,7 +351,7 @@ async function loadEvaluacionDetail(id) {
                         <h3><i class="fas fa-edit"></i> Realizar Evaluación</h3>
                         <form id="evaluacionForm">
                             ${preguntasHtml}
-                            <button type="button" class="btn-modal btn-primary-modal" onclick="submitEvaluacion('${id}')">Enviar Respuestas</button>
+                            <button type="button" class="btn-modal btn-primary-modal" onclick="submitEvaluacion('${id}', ${JSON.stringify(preguntasParaRenderizar).replace(/"/g, '&quot;')})">Enviar Respuestas</button>
                         </form>
                     </div>
                 `;
@@ -360,7 +372,7 @@ async function loadEvaluacionDetail(id) {
 /**
  * Enviar respuestas de una evaluación
  */
-async function submitEvaluacion(evaluacionId) {
+async function submitEvaluacion(evaluacionId, preguntasGeneradas) {
     const form = document.getElementById('evaluacionForm');
     const formData = new FormData(form);
     const respuestas = [];
@@ -370,13 +382,20 @@ async function submitEvaluacion(evaluacionId) {
     }
     const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
     try {
+        const preguntasParaGuardar = preguntasGeneradas || window._preguntasGeneradasEvaluacion?.[evaluacionId] || [];
         await addDoc(collection(db, 'respuestasEvaluaciones'), {
             evaluacionId,
             estudianteId: currentUser.email,
             respuestas,
+            preguntas: preguntasParaGuardar,
             fechaRespuesta: new Date().toISOString()
         });
         alert('Respuestas enviadas exitosamente');
+        
+        // Limpiar preguntas generadas
+        if (window._preguntasGeneradasEvaluacion) {
+            delete window._preguntasGeneradasEvaluacion[evaluacionId];
+        }
         
         // Cerrar modal
         const modal = document.querySelector('.modal-overlay');

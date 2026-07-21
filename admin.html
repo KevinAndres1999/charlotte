@@ -8306,6 +8306,15 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                                 <label for="autoNumPreguntas">Número de Preguntas</label>
                                 <input type="number" id="autoNumPreguntas" min="1" placeholder="Ej: 10">
                             </div>
+                            <div class="form-group" style="border: 1px solid #e2e8f0; padding: 10px; margin-bottom: 10px; border-radius: 8px; background: #f0f9ff;">
+                                <label style="display: flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 600; color: #0a2463;">
+                                    <input type="checkbox" id="autoGenerarAleatorio" style="width: 18px; height: 18px; cursor: pointer;">
+                                    <span><i class="fas fa-random"></i> Generar preguntas aleatorias distintas para cada estudiante</span>
+                                </label>
+                                <small style="color: #64748b; display: block; margin-top: 6px; line-height: 1.5;">
+                                    Cada estudiante verá una combinación única de preguntas del cuestionario seleccionado. Evita copias entre alumnos.
+                                </small>
+                            </div>
                         </div>
 
                         <div class="submit-section">
@@ -11407,6 +11416,8 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                     } else if (currentEvaluationMode === 'auto') {
                         const cuestionarioId = document.getElementById('autoCuestionario').value;
                         const numPreguntas = parseInt(document.getElementById('autoNumPreguntas').value);
+                        const generarAleatorio = document.getElementById('autoGenerarAleatorio')?.checked || false;
+
                         if (!cuestionarioId) return alert('Selecciona un cuestionario');
                         if (!numPreguntas || numPreguntas < 1) return alert('Por favor, especifica el número de preguntas que deseas incluir en la evaluación (mínimo 1)');
 
@@ -11417,6 +11428,28 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
 
                         if (numPreguntas > preguntasDisponibles) {
                             return alert(`El cuestionario solo tiene ${preguntasDisponibles} preguntas. No puedes solicitar ${numPreguntas}.`);
+                        }
+
+                        if (generarAleatorio) {
+                            questions = [];
+                            const evaluacionPreviewData = {
+                                titulo: title,
+                                descripcion: desc,
+                                programa: programa,
+                                sedes: sedesSeleccionadas,
+                                horarios: horariosSeleccionados,
+                                visiblePara: visiblePara,
+                                visible: true,
+                                tiempoLimite: tiempo ? parseInt(tiempo) : null,
+                                fechaInicio: fechaInicio || null,
+                                fechaFin: fechaFin || null,
+                                preguntas: [],
+                                cuestionarioId: cuestionarioId,
+                                numPreguntasAleatorias: numPreguntas,
+                                generarPreguntasAleatorias: true
+                            };
+                            showEvaluacionPreview(evaluacionPreviewData);
+                            return;
                         }
 
                         questions = await getRandomQuestions(cuestionarioId, numPreguntas);
@@ -22896,6 +22929,7 @@ REGLAS ESTRICTAS:
         // Función para mostrar preview de evaluación mejorado
         function showEvaluacionPreview(evaluacionData) {
             evaluacionPreviewData = evaluacionData;
+            const esAleatorio = evaluacionData.generarPreguntasAleatorias === true;
 
             // Información básica
             document.getElementById('previewEvaluacionTitle').textContent = evaluacionData.titulo;
@@ -22906,9 +22940,9 @@ REGLAS ESTRICTAS:
             document.getElementById('studentPrograma').textContent = evaluacionData.programa;
             document.getElementById('previewTiempo').textContent = evaluacionData.tiempoLimite ? `${evaluacionData.tiempoLimite} minutos` : 'Sin límite';
             document.getElementById('studentTiempo').textContent = evaluacionData.tiempoLimite ? `${evaluacionData.tiempoLimite} min` : 'Sin límite';
-            document.getElementById('previewNumPreguntas').textContent = evaluacionData.preguntas.length;
-            document.getElementById('studentNumPreguntas').textContent = evaluacionData.preguntas.length;
-            document.getElementById('remainingQuestions').textContent = Math.max(0, evaluacionData.preguntas.length - 1);
+            document.getElementById('previewNumPreguntas').textContent = esAleatorio ? evaluacionData.numPreguntasAleatorias : evaluacionData.preguntas.length;
+            document.getElementById('studentNumPreguntas').textContent = esAleatorio ? evaluacionData.numPreguntasAleatorias : evaluacionData.preguntas.length;
+            document.getElementById('remainingQuestions').textContent = Math.max(0, (esAleatorio ? evaluacionData.numPreguntasAleatorias : evaluacionData.preguntas.length) - 1);
 
             // Generar estadísticas detalladas
             generateEvaluationStats(evaluacionData);
@@ -22956,7 +22990,32 @@ REGLAS ESTRICTAS:
         // Función para generar estadísticas de la evaluación
         function generateEvaluationStats(data) {
             const statsContainer = document.getElementById('evaluacionStats');
-            const preguntas = data.preguntas;
+            const esAleatorio = data.generarPreguntasAleatorias === true;
+            const preguntas = data.preguntas || [];
+
+            if (esAleatorio) {
+                statsContainer.innerHTML = `
+                    <div style="display: grid; gap: 1rem;">
+                        <div class="stat-item" style="display: flex; justify-content: space-between; align-items: center; padding: 1rem; background: #fff3cd; border-radius: 8px; border: 1px solid #ffc107;">
+                            <div>
+                                <div style="font-weight: 600; color: #2d3748;"><i class="fas fa-random"></i> Modo Aleatorio por Estudiante</div>
+                                <div style="color: #718096; font-size: 0.9rem;">
+                                    Se generarán ${data.numPreguntasAleatorias || 0} preguntas únicas desde el cuestionario base para cada estudiante.
+                                </div>
+                            </div>
+                            <div style="font-size: 1.5rem; color: #ff9800;"><i class="fas fa-user-secret"></i></div>
+                        </div>
+                        <div class="stat-item" style="display: flex; justify-content: space-between; align-items: center; padding: 1rem; background: #f8f9fa; border-radius: 8px;">
+                            <div>
+                                <div style="font-weight: 600; color: #2d3748;">Cuestionario Base</div>
+                                <div style="color: #718096; font-size: 0.9rem;">ID: ${data.cuestionarioId || 'N/A'}</div>
+                            </div>
+                            <div style="font-size: 1.5rem; color: #2196F3;"><i class="fas fa-book"></i></div>
+                        </div>
+                    </div>
+                `;
+                return;
+            }
 
             // Contar tipos de preguntas
             const tipos = preguntas.reduce((acc, p) => {
@@ -22966,16 +23025,16 @@ REGLAS ESTRICTAS:
             }, {});
 
             // Calcular dificultad estimada (basada en longitud de opciones)
-            const dificultad = preguntas.reduce((acc, p) => {
+            const dificultad = preguntas.length > 0 ? preguntas.reduce((acc, p) => {
                 if (p.tipo === 'open') return acc + 3; // Preguntas abiertas son más difíciles
                 return acc + Math.min(p.opciones?.length || 2, 5);
-            }, 0) / preguntas.length;
+            }, 0) / preguntas.length : 0;
 
-            const dificultadTexto = dificultad < 2.5 ? 'Fácil' : dificultad < 3.5 ? 'Media' : 'Difícil';
-            const dificultadColor = dificultad < 2.5 ? '#4CAF50' : dificultad < 3.5 ? '#FF9800' : '#f44336';
+            const dificultadTexto = dificultad === 0 ? 'N/A' : (dificultad < 2.5 ? 'Fácil' : dificultad < 3.5 ? 'Media' : 'Difícil');
+            const dificultadColor = dificultad === 0 ? '#718096' : (dificultad < 2.5 ? '#4CAF50' : dificultad < 3.5 ? '#FF9800' : '#f44336');
 
             // Tiempo estimado por pregunta
-            const tiempoPorPregunta = data.tiempoLimite ? Math.round(data.tiempoLimite / preguntas.length) : 2;
+            const tiempoPorPregunta = data.tiempoLimite && preguntas.length > 0 ? Math.round(data.tiempoLimite / preguntas.length) : 2;
 
             statsContainer.innerHTML = `
                 <div style="display: grid; gap: 1rem;">
@@ -22995,7 +23054,7 @@ REGLAS ESTRICTAS:
                             <div style="color: ${dificultadColor}; font-size: 0.9rem; font-weight: 600;">${dificultadTexto}</div>
                         </div>
                         <div style="font-size: 1.5rem; color: ${dificultadColor};">
-                            ${dificultad < 2.5 ? '🟢' : dificultad < 3.5 ? '🟡' : '🔴'}
+                            ${dificultad === 0 ? '➖' : (dificultad < 2.5 ? '🟢' : dificultad < 3.5 ? '🟡' : '🔴')}
                         </div>
                     </div>
 
@@ -23096,6 +23155,22 @@ REGLAS ESTRICTAS:
         // Función para generar vista previa de estudiante
         function generateStudentPreview(data) {
             const container = document.getElementById('sampleQuestion');
+            const esAleatorio = data.generarPreguntasAleatorias === true;
+
+            if (esAleatorio) {
+                container.innerHTML = `
+                    <div style="text-align: center; padding: 2rem; background: #f0f9ff; border-radius: 12px; border: 2px dashed #3b82f6;">
+                        <i class="fas fa-random" style="font-size: 3rem; color: #3b82f6; margin-bottom: 1rem;"></i>
+                        <h4 style="color: #1e3a8a; margin-bottom: 0.5rem;">Preguntas Generadas Aleatoriamente</h4>
+                        <p style="color: #64748b; line-height: 1.6;">
+                            Cada estudiante verá <strong>${data.numPreguntasAleatorias || 0}</strong> preguntas únicas seleccionadas aleatoriamente<br>
+                            del cuestionario base. Las combinaciones son diferentes para cada alumno.
+                        </p>
+                        <small style="color: #94a3b8;">Cuestionario ID: ${data.cuestionarioId || 'N/A'}</small>
+                    </div>
+                `;
+                return;
+            }
 
             if (data.preguntas.length === 0) {
                 container.innerHTML = '<p style="color: #718096; text-align: center;">No hay preguntas en esta evaluación</p>';
@@ -23134,7 +23209,32 @@ REGLAS ESTRICTAS:
         // Función para generar análisis detallado de preguntas
         function generateQuestionsAnalysis(data) {
             const container = document.getElementById('questionsAnalysis');
-            const preguntas = data.preguntas;
+            const preguntas = data.preguntas || [];
+            const esAleatorio = data.generarPreguntasAleatorias === true;
+
+            if (esAleatorio) {
+                container.innerHTML = `
+                    <div style="background: white; border-radius: 12px; padding: 2rem; border: 1px solid #e2e8f0; text-align: center;">
+                        <i class="fas fa-random" style="font-size: 2rem; color: #3b82f6; margin-bottom: 1rem;"></i>
+                        <h4 style="margin-top: 0; color: #2d3748;">Evaluación Aleatoria por Estudiante</h4>
+                        <p style="color: #718096; line-height: 1.6;">
+                            Esta evaluación generará <strong>${data.numPreguntasAleatorias || 0}</strong> preguntas únicas para cada estudiante desde el cuestionario base.<br>
+                            No es posible previsualizar preguntas específicas porque se seleccionan en el momento del acceso.
+                        </p>
+                        <div style="margin-top: 1.5rem; display: flex; justify-content: center; gap: 2rem; flex-wrap: wrap;">
+                            <div style="background: #f8f9fa; padding: 1rem; border-radius: 8px; min-width: 150px;">
+                                <div style="font-size: 1.5rem; font-weight: 700; color: #3b82f6;">${data.numPreguntasAleatorias || 0}</div>
+                                <div style="color: #718096; font-size: 0.9rem;">Preguntas por estudiante</div>
+                            </div>
+                            <div style="background: #f8f9fa; padding: 1rem; border-radius: 8px; min-width: 150px;">
+                                <div style="font-size: 1.5rem; font-weight: 700; color: #10b981;"><i class="fas fa-check"></i></div>
+                                <div style="color: #718096; font-size: 0.9rem;">Anti-copia activo</div>
+                            </div>
+                        </div>
+                    </div>
+                `;
+                return;
+            }
 
             let analysisHTML = `
                 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.5rem; margin-bottom: 2rem;">
@@ -23232,82 +23332,118 @@ REGLAS ESTRICTAS:
             const validationsContainer = document.getElementById('validationsList');
             const recommendationsContainer = document.getElementById('recommendationsList');
 
-            const preguntas = data.preguntas;
+            const preguntas = data.preguntas || [];
+            const esAleatorio = data.generarPreguntasAleatorias === true;
             const validations = [];
             const recommendations = [];
 
-            // Validaciones básicas
-            if (preguntas.length === 0) {
-                validations.push({
-                    type: 'error',
-                    message: 'La evaluación no tiene preguntas',
-                    icon: 'fas fa-exclamation-triangle'
-                });
-            } else {
+            if (esAleatorio) {
                 validations.push({
                     type: 'success',
-                    message: `Evaluación con ${preguntas.length} preguntas`,
+                    message: `Evaluación aleatoria configurada: ${data.numPreguntasAleatorias || 0} preguntas por estudiante`,
                     icon: 'fas fa-check-circle'
                 });
-            }
-
-            if (!data.titulo || data.titulo.trim().length === 0) {
-                validations.push({
-                    type: 'error',
-                    message: 'La evaluación no tiene título',
-                    icon: 'fas fa-exclamation-triangle'
-                });
-            } else {
                 validations.push({
                     type: 'success',
-                    message: 'Título definido correctamente',
-                    icon: 'fas fa-check-circle'
+                    message: 'Cada estudiante recibirá una combinación distinta de preguntas',
+                    icon: 'fas fa-user-secret'
                 });
-            }
 
-            // Validar preguntas
-            const preguntasSinTexto = preguntas.filter(p => !p.texto || p.texto.trim().length === 0);
-            if (preguntasSinTexto.length > 0) {
-                validations.push({
-                    type: 'warning',
-                    message: `${preguntasSinTexto.length} pregunta(s) sin texto definido`,
-                    icon: 'fas fa-exclamation-circle'
-                });
-            }
+                if (!data.cuestionarioId) {
+                    validations.push({
+                        type: 'error',
+                        message: 'Falta el ID del cuestionario base',
+                        icon: 'fas fa-exclamation-triangle'
+                    });
+                }
+                if (!data.numPreguntasAleatorias || data.numPreguntasAleatorias < 1) {
+                    validations.push({
+                        type: 'error',
+                        message: 'Debes especificar cuántas preguntas por estudiante',
+                        icon: 'fas fa-exclamation-triangle'
+                    });
+                }
 
-            const preguntasSinOpciones = preguntas.filter(p => p.tipo !== 'open' && (!p.opciones || p.opciones.length < 2));
-            if (preguntasSinOpciones.length > 0) {
-                validations.push({
-                    type: 'warning',
-                    message: `${preguntasSinOpciones.length} pregunta(s) de opción múltiple sin opciones suficientes`,
-                    icon: 'fas fa-exclamation-circle'
-                });
-            }
-
-            // Recomendaciones
-            if (preguntas.length < 5) {
                 recommendations.push({
-                    message: 'Considera agregar más preguntas para una evaluación más completa',
-                    icon: 'fas fa-plus-circle',
+                    message: 'Asegúrate de que el cuestionario base tenga suficientes preguntas',
+                    icon: 'fas fa-book',
                     type: 'info'
                 });
-            }
 
-            if (!data.tiempoLimite) {
-                recommendations.push({
-                    message: 'Establece un tiempo límite para evitar que los estudiantes tomen demasiado tiempo',
-                    icon: 'fas fa-clock',
-                    type: 'info'
-                });
-            }
+            } else {
+                // Validaciones básicas
+                if (preguntas.length === 0) {
+                    validations.push({
+                        type: 'error',
+                        message: 'La evaluación no tiene preguntas',
+                        icon: 'fas fa-exclamation-triangle'
+                    });
+                } else {
+                    validations.push({
+                        type: 'success',
+                        message: `Evaluación con ${preguntas.length} preguntas`,
+                        icon: 'fas fa-check-circle'
+                    });
+                }
 
-            const tiposPregunta = new Set(preguntas.map(p => p.tipo));
-            if (tiposPregunta.size === 1) {
-                recommendations.push({
-                    message: 'Incluye una variedad de tipos de preguntas para mantener el interés',
-                    icon: 'fas fa-balance-scale',
-                    type: 'info'
-                });
+                if (!data.titulo || data.titulo.trim().length === 0) {
+                    validations.push({
+                        type: 'error',
+                        message: 'La evaluación no tiene título',
+                        icon: 'fas fa-exclamation-triangle'
+                    });
+                } else {
+                    validations.push({
+                        type: 'success',
+                        message: 'Título definido correctamente',
+                        icon: 'fas fa-check-circle'
+                    });
+                }
+
+                // Validar preguntas
+                const preguntasSinTexto = preguntas.filter(p => !p.texto || p.texto.trim().length === 0);
+                if (preguntasSinTexto.length > 0) {
+                    validations.push({
+                        type: 'warning',
+                        message: `${preguntasSinTexto.length} pregunta(s) sin texto definido`,
+                        icon: 'fas fa-exclamation-circle'
+                    });
+                }
+
+                const preguntasSinOpciones = preguntas.filter(p => p.tipo !== 'open' && (!p.opciones || p.opciones.length < 2));
+                if (preguntasSinOpciones.length > 0) {
+                    validations.push({
+                        type: 'warning',
+                        message: `${preguntasSinOpciones.length} pregunta(s) de opción múltiple sin opciones suficientes`,
+                        icon: 'fas fa-exclamation-circle'
+                    });
+                }
+
+                // Recomendaciones
+                if (preguntas.length < 5) {
+                    recommendations.push({
+                        message: 'Considera agregar más preguntas para una evaluación más completa',
+                        icon: 'fas fa-plus-circle',
+                        type: 'info'
+                    });
+                }
+
+                if (!data.tiempoLimite) {
+                    recommendations.push({
+                        message: 'Establece un tiempo límite para evitar que los estudiantes tomen demasiado tiempo',
+                        icon: 'fas fa-clock',
+                        type: 'info'
+                    });
+                }
+
+                const tiposPregunta = new Set(preguntas.map(p => p.tipo));
+                if (tiposPregunta.size === 1) {
+                    recommendations.push({
+                        message: 'Incluye una variedad de tipos de preguntas para mantener el interés',
+                        icon: 'fas fa-balance-scale',
+                        type: 'info'
+                    });
+                }
             }
 
             // Renderizar validaciones
@@ -23365,6 +23501,8 @@ REGLAS ESTRICTAS:
                 selectedQuestions = [];
                 document.getElementById('autoCuestionario').value = '';
                 document.getElementById('autoNumPreguntas').value = '';
+                const autoGenerarAleatorioEl = document.getElementById('autoGenerarAleatorio');
+                if (autoGenerarAleatorioEl) autoGenerarAleatorioEl.checked = false;
 
                 loadDashboardStats();
             } catch (error) {

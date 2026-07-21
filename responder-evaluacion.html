@@ -931,6 +931,71 @@ let timeLeft = 0;
 let currentUser = null;
 let intentosRealizados = 0;
 
+// =================== FUNCIONES PARA PREGUNTAS ALEATORIAS POR ESTUDIANTE ===================
+function hashString(str) {
+    let hash = 0;
+    for (let i = 0; i < str.length; i++) {
+        const char = str.charCodeAt(i);
+        hash = ((hash << 5) - hash) + char;
+        hash = hash & hash;
+    }
+    return Math.abs(hash);
+}
+
+function seededRandom(seed) {
+    let state = seed;
+    return function() {
+        state = (state * 1664525 + 1013904223) & 0xFFFFFFFF;
+        return (state >>> 0) / 0xFFFFFFFF;
+    };
+}
+
+function fisherYatesShuffle(array, seed) {
+    const rng = seededRandom(seed);
+    const arr = [...array];
+    for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+}
+
+async function generarPreguntasAleatoriasParaEstudiante(cuestionarioId, numPreguntas, estudianteId) {
+    try {
+        const cuestionarioDoc = await getDoc(doc(db, 'cuestionarios', cuestionarioId));
+        if (!cuestionarioDoc.exists()) {
+            console.error('Cuestionario no encontrado:', cuestionarioId);
+            return [];
+        }
+        const data = cuestionarioDoc.data();
+        const allQuestions = data.preguntas || [];
+        
+        const validQuestions = allQuestions.filter(q => q && (q.texto || q.pregunta) && (q.texto || q.pregunta).trim());
+        if (validQuestions.length === 0) return [];
+        
+        const normalizedQuestions = validQuestions.map(q => {
+            const respuestaCorrecta = q.respuesta !== undefined ? q.respuesta : (q.correcta !== undefined ? q.correcta : null);
+            return {
+                texto: q.texto || q.pregunta || `Pregunta sin texto (${validQuestions.indexOf(q) + 1})`,
+                opciones: q.opciones || [],
+                tipo: q.tipo || 'multiple',
+                respuesta: respuestaCorrecta,
+                correcta: respuestaCorrecta,
+                explicacion: q.explicacion || ''
+            };
+        });
+        
+        const seed = hashString(estudianteId + cuestionarioId + numPreguntas);
+        const shuffled = fisherYatesShuffle(normalizedQuestions, seed);
+        const selected = shuffled.slice(0, Math.min(numPreguntas, normalizedQuestions.length));
+        
+        return selected;
+    } catch (error) {
+        console.error('Error generando preguntas aleatorias:', error);
+        return [];
+    }
+}
+
 // =================== INICIALIZACIÓN ===================
 document.addEventListener('DOMContentLoaded', () => {
     console.log('DOM loaded, starting quiz loading...');
@@ -1049,6 +1114,17 @@ async function loadQuiz(quizId) {
         if (!currentUser) {
             showError('Usuario no autenticado');
             return;
+        }
+        
+        // Generar preguntas aleatorias por estudiante si aplica
+        if (currentQuiz.generarPreguntasAleatorias && currentQuiz.cuestionarioId) {
+            const preguntasEstudiante = await generarPreguntasAleatoriasParaEstudiante(
+                currentQuiz.cuestionarioId,
+                currentQuiz.numPreguntasAleatorias,
+                currentUser.email
+            );
+            currentQuiz.preguntas = preguntasEstudiante;
+            console.log('Preguntas aleatorias generadas para estudiante:', preguntasEstudiante.length);
         }
         
         const respuestasQuery = query(

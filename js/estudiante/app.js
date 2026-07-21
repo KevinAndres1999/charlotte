@@ -561,7 +561,21 @@ async function loadDashboardStats() {
         // Obtener completados desde localStorage (usando el sistema existente)
         function isCompleted(type, id) {
             const suffix = type === 'video' ? 'watched' : 'completed';
-            return localStorage.getItem(`${type}-${id}-${suffix}`) === 'true';
+            if (localStorage.getItem(`${type}-${id}-${suffix}`) === 'true') return true;
+            
+            if (type === 'actividad') {
+                const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
+                if (currentUser?.email) {
+                    const claveIA = `actividad-interactiva-resultado-${id}-${currentUser.email}`;
+                    const resultadoIA = localStorage.getItem(claveIA);
+                    if (resultadoIA) {
+                        try {
+                            return JSON.parse(resultadoIA).aprobado === true;
+                        } catch(e) {}
+                    }
+                }
+            }
+            return false;
         }
 
         // Función helper para filtrar items por sede, horario y visibilidad
@@ -692,10 +706,11 @@ async function loadDashboardStats() {
         let completedEvaluacionIds = new Set();
         let completedActividadIds = new Set();
         try {
-            const [cuestionariosSnapshot, evaluacionesSnapshot, entregasSnapshot] = await Promise.all([
+            const [cuestionariosSnapshot, evaluacionesSnapshot, entregasSnapshot, entregasIASnapshot] = await Promise.all([
                 getDocs(query(collection(db, 'respuestasCuestionarios'), where('estudianteId', '==', currentUser.email))),
                 getDocs(query(collection(db, 'respuestasEvaluaciones'), where('estudianteId', '==', currentUser.email))),
-                getDocs(query(collection(db, 'entregas'), where('estudianteId', '==', currentUser.email)))
+                getDocs(query(collection(db, 'entregas'), where('estudianteId', '==', currentUser.email))),
+                getDocs(query(collection(db, 'entregas_interactivas'), where('estudianteId', '==', currentUser.email)))
             ]);
             
             cuestionariosSnapshot.forEach(doc => {
@@ -709,6 +724,11 @@ async function loadDashboardStats() {
             });
             
             entregasSnapshot.forEach(doc => {
+                const data = doc.data();
+                if (data.actividadId) completedActividadIds.add(data.actividadId);
+            });
+
+            entregasIASnapshot.forEach(doc => {
                 const data = doc.data();
                 if (data.actividadId) completedActividadIds.add(data.actividadId);
             });
@@ -1363,6 +1383,71 @@ async function cargarPreguntasOriginales() {
         
     } catch (error) {
         console.error('Error cargando preguntas originales:', error);
+    }
+}
+
+// =================== FUNCIONES PARA PREGUNTAS ALEATORIAS POR ESTUDIANTE ===================
+function hashString(str) {
+    let hash = 0;
+    for (let i = 0; i < str.length; i++) {
+        const char = str.charCodeAt(i);
+        hash = ((hash << 5) - hash) + char;
+        hash = hash & hash;
+    }
+    return Math.abs(hash);
+}
+
+function seededRandom(seed) {
+    let state = seed;
+    return function() {
+        state = (state * 1664525 + 1013904223) & 0xFFFFFFFF;
+        return (state >>> 0) / 0xFFFFFFFF;
+    };
+}
+
+function fisherYatesShuffle(array, seed) {
+    const rng = seededRandom(seed);
+    const arr = [...array];
+    for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+}
+
+async function generarPreguntasAleatoriasParaEstudiante(cuestionarioId, numPreguntas, estudianteId) {
+    try {
+        const cuestionarioDoc = await getDoc(doc(db, 'cuestionarios', cuestionarioId));
+        if (!cuestionarioDoc.exists()) {
+            console.error('Cuestionario no encontrado:', cuestionarioId);
+            return [];
+        }
+        const data = cuestionarioDoc.data();
+        const allQuestions = data.preguntas || [];
+        
+        const validQuestions = allQuestions.filter(q => q && (q.texto || q.pregunta) && (q.texto || q.pregunta).trim());
+        if (validQuestions.length === 0) return [];
+        
+        const normalizedQuestions = validQuestions.map(q => {
+            const respuestaCorrecta = q.respuesta !== undefined ? q.respuesta : (q.correcta !== undefined ? q.correcta : null);
+            return {
+                texto: q.texto || q.pregunta || `Pregunta sin texto (${validQuestions.indexOf(q) + 1})`,
+                opciones: q.opciones || [],
+                tipo: q.tipo || 'multiple',
+                respuesta: respuestaCorrecta,
+                correcta: respuestaCorrecta,
+                explicacion: q.explicacion || ''
+            };
+        });
+        
+        const seed = hashString(estudianteId + cuestionarioId + numPreguntas);
+        const shuffled = fisherYatesShuffle(normalizedQuestions, seed);
+        const selected = shuffled.slice(0, Math.min(numPreguntas, normalizedQuestions.length));
+        
+        return selected;
+    } catch (error) {
+        console.error('Error generando preguntas aleatorias:', error);
+        return [];
     }
 }
 
@@ -2302,8 +2387,19 @@ async function loadActividadesContent(selectedModulo) {
 
         allActividades = [];
         actividadesFiltradas.forEach(actividad => {
-            // Agregar campos calculados desde localStorage
             actividad.isCompleted = localStorage.getItem(`actividad-${actividad.id}-completed`) === 'true';
+            if (!actividad.isCompleted) {
+                const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
+                if (currentUser?.email) {
+                    const claveIA = `actividad-interactiva-resultado-${actividad.id}-${currentUser.email}`;
+                    const resultadoIA = localStorage.getItem(claveIA);
+                    if (resultadoIA) {
+                        try {
+                            actividad.isCompleted = JSON.parse(resultadoIA).aprobado === true;
+                        } catch(e) {}
+                    }
+                }
+            }
             actividad.lastCompleted = localStorage.getItem(`actividad-${actividad.id}-lastCompleted`);
             actividad.progress = parseInt(localStorage.getItem(`actividad-${actividad.id}-progress`) || '0');
             allActividades.push(actividad);
@@ -2330,6 +2426,18 @@ async function loadActividadesContent(selectedModulo) {
                     } else {
                         actividad.isSubmitted = false;
                         actividad.isCompleted = localStorage.getItem(`actividad-${actividad.id}-completed`) === 'true';
+                        if (!actividad.isCompleted) {
+                            const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
+                            if (currentUser?.email) {
+                                const claveIA = `actividad-interactiva-resultado-${actividad.id}-${currentUser.email}`;
+                                const resultadoIA = localStorage.getItem(claveIA);
+                                if (resultadoIA) {
+                                    try {
+                                        actividad.isCompleted = JSON.parse(resultadoIA).aprobado === true;
+                                    } catch(e) {}
+                                }
+                            }
+                        }
                         actividad.entrega = null;
                     }
                 });
@@ -2355,6 +2463,56 @@ async function loadActividadesContent(selectedModulo) {
                 renderActividades();
             }, (error) => {
                 console.error('Error listening entregas:', error);
+            });
+
+            const entregasIAQuery = query(collection(db, 'entregas_interactivas'), where('estudianteId', '==', currentUser.email));
+            onSnapshot(entregasIAQuery, (snapshot) => {
+                const entregasIAMap = {};
+                snapshot.forEach(doc => {
+                    const data = doc.data();
+                    entregasIAMap[data.actividadId] = data;
+                });
+                allActividades.forEach(actividad => {
+                    if (actividad.esInteractiva) {
+                        const entregaIA = entregasIAMap[actividad.id];
+                        if (entregaIA) {
+                            actividad.isSubmitted = true;
+                            actividad.isCompleted = true;
+                            actividad.entrega = entregaIA;
+                        } else {
+                            actividad.isSubmitted = false;
+                            actividad.isCompleted = localStorage.getItem(`actividad-${actividad.id}-completed`) === 'true';
+                            if (!actividad.isCompleted) {
+                                const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
+                                if (currentUser?.email) {
+                                    const claveIA = `actividad-interactiva-resultado-${actividad.id}-${currentUser.email}`;
+                                    const resultadoIA = localStorage.getItem(claveIA);
+                                    if (resultadoIA) {
+                                        try {
+                                            actividad.isCompleted = JSON.parse(resultadoIA).aprobado === true;
+                                        } catch(e) {}
+                                    }
+                                }
+                            }
+                            actividad.entrega = null;
+                        }
+                    }
+                });
+
+                const filteredByAccess = filterByUserAccess(allActividades, reintentosDisponibles);
+                filteredActividades = filteredByAccess;
+
+                document.getElementById('modulosSelectorActividades').style.display = 'none';
+                document.getElementById('actividadesContent').style.display = 'block';
+
+                const tituloElement = document.querySelector('#actividades .page-title');
+                if (tituloElement) tituloElement.innerHTML = `<i class="fas fa-tasks"></i> ${getModuloName(selectedModulo)} - Actividades`;
+
+                sortActividades();
+                updateActividadesStats();
+                renderActividades();
+            }, (error) => {
+                console.error('Error listening entregas_interactivas:', error);
             });
         }
 
@@ -3425,7 +3583,7 @@ function renderActividades() {
         const dificultadIcon = actividad.dificultad === 'principiante' ? 'fa-seedling' : actividad.dificultad === 'avanzado' ? 'fa-fire' : 'fa-balance-scale';
         const tiempoText = actividad.tiempoEstimado ? `${actividad.tiempoEstimado} min` : 'Sin especificar';
         const esInteractiva = !!actividad.esInteractiva;
-        const tieneCalificacion = actividad.entrega && actividad.entrega.calificada;
+        const tieneCalificacion = actividad.entrega && (actividad.entrega.calificada || actividad.entrega.puntaje !== undefined);
         const puntaje = actividad.entrega && actividad.entrega.puntaje !== undefined ? actividad.entrega.puntaje : null;
 
         return `
@@ -5076,6 +5234,25 @@ async function calificarActividadInteractiva(actividadId) {
 
     // Mostrar resultado en el modal
     mostrarResultadoInteractivo(actividad, resultado);
+
+    // Actualizar contadores después de completar actividad interactiva
+    if (currentUser) {
+        const actividadEnLista = allActividades.find(a => a.id === actividadId);
+        if (actividadEnLista) {
+            actividadEnLista.isCompleted = true;
+            actividadEnLista.isSubmitted = true;
+            actividadEnLista.entrega = {
+                actividadId,
+                estudianteId: currentUser.email,
+                puntaje,
+                aprobado,
+                fecha: new Date().toISOString(),
+                detalles
+            };
+        }
+        updateActividadesStats();
+        updateDashboard();
+    }
 }
 
 async function evaluarEscrituraLibreConIA(pregunta, respuestaEstudiante, pregIdx) {
@@ -5160,6 +5337,13 @@ function reiniciarActividadInteractiva(actividadId) {
     const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
     const clave = `actividad-interactiva-resultado-${actividadId}-${currentUser?.email}`;
     localStorage.removeItem(clave);
+    if (currentUser?.email) {
+        try {
+            deleteDoc(doc(db, 'entregas_interactivas', `${actividadId}-${currentUser.email}`));
+        } catch(e) {
+            console.warn('No se pudo eliminar resultado de Firestore:', e);
+        }
+    }
     loadActividadInteractivaDetail(actividadId);
 }
 
@@ -9446,6 +9630,10 @@ function openImageModal(imageUrl, title) {
     window.toggleBookmarkFromViewer = toggleBookmarkFromViewer;
     window.downloadClaseFromViewer = downloadClaseFromViewer;
     window.verificarPagosYAcceder = verificarPagosYAcceder;
+    window.hashString = hashString;
+    window.seededRandom = seededRandom;
+    window.fisherYatesShuffle = fisherYatesShuffle;
+    window.generarPreguntasAleatoriasParaEstudiante = generarPreguntasAleatoriasParaEstudiante;
 }
 
 catch (error) {
