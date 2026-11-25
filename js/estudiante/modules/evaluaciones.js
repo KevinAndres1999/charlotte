@@ -40,24 +40,44 @@ async function loadEvaluaciones() {
         const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
         if (currentUser) {
             const respuestasQuery = query(collection(db, 'respuestasEvaluaciones'), where('estudianteId', '==', currentUser.email));
-            const reintentosQuery = query(collection(db, 'reintentosEvaluaciones'), where('estudianteId', '==', currentUser.email), where('usado', '==', false));
+            // Cambiar reintentosQuery para escuchar TODOS los reintentos (incluyendo los marcados como usado)
+            const reintentosQuery = query(collection(db, 'reintentosEvaluaciones'), where('estudianteId', '==', currentUser.email));
             
-            // Cargar reintentos permitidos
-            const reintentosSnapshot = await getDocs(reintentosQuery);
-            const reintentosPermitidos = {};
-            reintentosSnapshot.forEach(doc => {
-                const reintento = doc.data();
-                if (reintento.evaluacionId) {
-                    reintentosPermitidos[reintento.evaluacionId] = { id: doc.id, ...reintento, tipo: 'evaluacion' };
-                }
-                if (reintento.cuestionarioId) {
-                    reintentosPermitidos[reintento.cuestionarioId] = { id: doc.id, ...reintento, tipo: 'cuestionario' };
+            let reintentosPermitidos = {};
+            
+            // Listener en tiempo real para reintentos para detectar cambios inmediatos
+            onSnapshot(reintentosQuery, (reintentosSnapshot) => {
+                reintentosPermitidos = {};
+                reintentosSnapshot.forEach(doc => {
+                    const reintento = doc.data();
+                    // Solo incluir reintentos que no han sido usados
+                    if (reintento.usado !== true) {
+                        if (reintento.evaluacionId) {
+                            reintentosPermitidos[reintento.evaluacionId] = { id: doc.id, ...reintento, tipo: 'evaluacion' };
+                        }
+                        if (reintento.cuestionarioId) {
+                            reintentosPermitidos[reintento.cuestionarioId] = { id: doc.id, ...reintento, tipo: 'cuestionario' };
+                        }
+                    }
+                });
+                
+                // Actualizar cache global de reintentos
+                reintentosCache = Object.values(reintentosPermitidos);
+                window.reintentosCache = reintentosCache;
+                
+                // Renderizar nuevamente si hay cambios en reintentos
+                const reintentosDisponibles = Object.values(reintentosPermitidos).filter(r => !r.usado);
+                const filtered = filterByUserAccessEvaluaciones(allEvaluaciones, reintentosDisponibles);
+                filteredEvaluaciones = filtered;
+                sortEvaluaciones();
+                updateEvaluacionesStats();
+                renderEvaluaciones();
+                
+                // Actualizar las notas de evaluaciones en la sección de calificaciones por módulo
+                if (typeof actualizarNotasEvaluacionesPorModulo === 'function') {
+                    actualizarNotasEvaluacionesPorModulo();
                 }
             });
-            
-            // Actualizar cache global de reintentos
-            reintentosCache = Object.values(reintentosPermitidos);
-            window.reintentosCache = reintentosCache;
             
             onSnapshot(respuestasQuery, (snapshot) => {
                 const respuestasMap = {};
@@ -90,6 +110,15 @@ async function loadEvaluaciones() {
                         const preguntasParaCalificar = (evaluacion.generarPreguntasAleatorias && ultimaRespuesta.preguntas) ? ultimaRespuesta.preguntas : evaluacion.preguntas;
                         if (ultimaRespuesta.respuestas && preguntasParaCalificar && typeof recalcularCalificacion === 'function') {
                             evaluacion.calificacionRecalculada = recalcularCalificacion(ultimaRespuesta.respuestas, preguntasParaCalificar);
+                        }
+                        // Fallback: usar calificación guardada en Firestore si no se pudo recalcular
+                        if (evaluacion.calificacionRecalculada === null || evaluacion.calificacionRecalculada === undefined) {
+                            evaluacion.calificacionRecalculada =
+                                ultimaRespuesta.calificacionRecalculada !== null && ultimaRespuesta.calificacionRecalculada !== undefined
+                                    ? ultimaRespuesta.calificacionRecalculada
+                                    : (ultimaRespuesta.calificacion !== null && ultimaRespuesta.calificacion !== undefined
+                                        ? ultimaRespuesta.calificacion
+                                        : null);
                         }
                     } else {
                         evaluacion.isCompleted = false;

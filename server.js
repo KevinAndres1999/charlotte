@@ -473,15 +473,16 @@ app.post('/api/login', authLimiter, async (req, res) => {
 
 // Registro de usuario (demo, guardar en memoria)
 app.post('/api/register', authLimiter, async (req, res) => {
-  const { email, password, name, role } = req.body || {};
+  const { email, password, name } = req.body || {};
   if (!email ||!password || !name) return res.status(400).json({ message: 'Nombre, email y contraseña requeridos' });
   if (password.length < 6) return res.status(400).json({ message: 'La contraseña debe tener al menos 6 caracteres' });
   try{
     const exists = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
     if (exists) return res.status(409).json({ message: 'El email ya está registrado' });
     const passwordHash = await bcrypt.hash(password, 10);
-    // Usar el rol proporcionado o 'student' por defecto
-    const userRole = (role === 'admin' || role === 'student') ? role : 'student';
+    // Seguridad: el registro público siempre crea estudiantes.
+    // La creación de docentes debe hacerse solo desde flujos de admin.
+    const userRole = 'student';
     const insert = db.prepare('INSERT INTO users (email, name, passwordHash, active, role) VALUES (?, ?, ?, ?, ?)');
     insert.run(email, name, passwordHash, 1, userRole);
     const token = jwt.sign({ email, name, role: userRole }, JWT_SECRET, { expiresIn: '1h' });
@@ -510,10 +511,39 @@ async function verifyFirebaseToken(req, res, next) {
     
     const decodedToken = await admin.auth().verifyIdToken(token);
     let fbRole = 'student';
+    let roleResolvedFromFirestore = false;
     try {
-      const dbUser = db.prepare('SELECT role FROM users WHERE email = ?').get(decodedToken.email);
-      if (dbUser) fbRole = dbUser.role;
-    } catch(e) {}
+      // Firebase admins live in Firestore; the SQLite users table only contains
+      // accounts created through the legacy backend login and is not authoritative.
+      const firestore = admin.firestore();
+      let userSnapshot = await firestore.collection('users').doc(decodedToken.uid).get();
+
+      // Support legacy Firestore documents whose ID is not the Firebase UID.
+      if (!userSnapshot.exists && decodedToken.email) {
+        const matches = await firestore.collection('users')
+          .where('email', '==', decodedToken.email.toLowerCase())
+          .limit(1)
+          .get();
+        if (!matches.empty) userSnapshot = matches.docs[0];
+      }
+
+      if (userSnapshot.exists) {
+        const userData = userSnapshot.data() || {};
+        fbRole = String(userData.role || userData.rol || 'student').toLowerCase();
+        roleResolvedFromFirestore = true;
+      }
+    } catch (firestoreError) {
+      console.warn('No se pudo resolver el rol admin desde Firestore:', firestoreError.message);
+    }
+
+    // Compatibility for legacy backend-admin accounts without a Firestore profile.
+    if (!roleResolvedFromFirestore && decodedToken.email) {
+      try {
+        const dbUser = db.prepare('SELECT role FROM users WHERE lower(email) = lower(?)').get(decodedToken.email);
+        if (dbUser) fbRole = String(dbUser.role || 'student').toLowerCase();
+      } catch(e) {}
+    }
+
     req.user = {
       uid: decodedToken.uid,
       email: decodedToken.email,
@@ -580,7 +610,9 @@ app.patch('/api/admin/users/:email/active', requireAuth, (req, res) => {
 
 // Endpoint admin: eliminar usuario (Firestore + Firebase Auth)
 app.post('/api/admin/delete-user', verifyFirebaseToken, async (req, res) => {
-  if(!req.user || req.user.role !== 'admin') return res.status(403).json({ message: 'Acceso restringido' });
+  if(!req.user || !['admin', 'superadmin'].includes(req.user.role)) {
+    return res.status(403).json({ message: 'Acceso restringido' });
+  }
   
   const { firebaseUID, email } = req.body || {};
   
@@ -595,8 +627,25 @@ app.post('/api/admin/delete-user', verifyFirebaseToken, async (req, res) => {
         await admin.auth().deleteUser(firebaseUID);
         console.log(`✅ Usuario eliminado de Firebase Auth: ${email}`);
       } catch (firebaseError) {
-        console.warn(`⚠️ No se pudo eliminar de Firebase Auth: ${firebaseError.message}`);
-        // No es un error crítico, continuar con Firestore
+        if (firebaseError.code === 'auth/user-not-found') {
+          // En perfiles legados el ID del documento de Firestore puede no ser
+          // el UID de Auth; buscar por email antes de dar la eliminación por hecha.
+          try {
+            const authUser = await admin.auth().getUserByEmail(email);
+            await admin.auth().deleteUser(authUser.uid);
+            console.log(`✅ Usuario eliminado de Firebase Auth por email: ${email}`);
+          } catch (emailLookupError) {
+            if (emailLookupError.code === 'auth/user-not-found') {
+              console.log(`ℹ️ Usuario ya no existía en Firebase Auth: ${email}`);
+            } else {
+              console.error(`❌ Error buscando usuario por email en Firebase Auth: ${emailLookupError.message}`);
+              return res.status(502).json({ message: 'No se pudo localizar/eliminar el usuario de Firebase Auth' });
+            }
+          }
+        } else {
+          console.error(`❌ Error eliminando usuario de Firebase Auth: ${firebaseError.message}`);
+          return res.status(502).json({ message: 'No se pudo eliminar el usuario de Firebase Auth' });
+        }
       }
     }
 
@@ -610,7 +659,93 @@ app.post('/api/admin/delete-user', verifyFirebaseToken, async (req, res) => {
   }
 });
 
-// Endpoint admin: obtener/actualizar settings
+// Endpoint admin: limpiar usuarios orfandos de Firebase Auth
+app.post('/api/admin/cleanup-orphan-users', verifyFirebaseToken, async (req, res) => {
+  if(!req.user || req.user.role !== 'admin') return res.status(403).json({ message: 'Acceso restringido' });
+  
+  try {
+    if (!admin.auth) {
+      return res.status(500).json({ message: 'Firebase Admin Auth no disponible' });
+    }
+
+    // Obtener todos los usuarios en Firebase Auth
+    console.log('📥 Obteniendo usuarios de Firebase Auth...');
+    const allAuthUsers = [];
+    let pageToken = undefined;
+
+    do {
+      const batch = await admin.auth().listUsers(1000, pageToken);
+      allAuthUsers.push(...batch.users);
+      pageToken = batch.pageToken;
+    } while (pageToken);
+
+    console.log(`✅ Total de usuarios en Firebase Auth: ${allAuthUsers.length}`);
+
+    // Obtener emails activos en Firestore (users)
+    const usersRef = db.collection('users');
+    const usersSnapshot = await usersRef.get();
+    const activeEmails = new Set();
+    usersSnapshot.forEach(doc => {
+      if (doc.data().email) {
+        activeEmails.add(doc.data().email.toLowerCase());
+      }
+    });
+
+    // Obtener emails pendientes
+    const pendingRef = db.collection('pendingStudents');
+    const pendingSnapshot = await pendingRef.get();
+    const pendingEmails = new Set();
+    pendingSnapshot.forEach(doc => {
+      if (doc.data().email) {
+        pendingEmails.add(doc.data().email.toLowerCase());
+      }
+    });
+
+    // Identificar usuarios orfandos
+    const orphanUsers = [];
+    allAuthUsers.forEach(user => {
+      const emailLower = user.email?.toLowerCase();
+      if (emailLower && !activeEmails.has(emailLower) && !pendingEmails.has(emailLower)) {
+        orphanUsers.push(user);
+      }
+    });
+
+    if (orphanUsers.length === 0) {
+      return res.json({ 
+        message: 'No hay usuarios orfandos', 
+        deleted: 0,
+        total: allAuthUsers.length
+      });
+    }
+
+    // Eliminar usuarios orfandos
+    console.log(`🗑️  Eliminando ${orphanUsers.length} usuarios orfandos...`);
+    let deleted = 0;
+    let errors = [];
+
+    for (const user of orphanUsers) {
+      try {
+        await admin.auth().deleteUser(user.uid);
+        deleted++;
+      } catch (error) {
+        errors.push({ email: user.email, error: error.message });
+      }
+    }
+
+    console.log(`✅ Limpieza completada: ${deleted} usuarios eliminados, ${errors.length} errores`);
+
+    res.json({ 
+      message: 'Limpieza completada',
+      deleted: deleted,
+      errors: errors,
+      total: allAuthUsers.length,
+      remaining: allAuthUsers.length - deleted
+    });
+  } catch (err) {
+    console.error('Error limpiando usuarios orfandos:', err);
+    res.status(500).json({ message: 'Error al limpiar usuarios: ' + err.message });
+  }
+});
 app.get('/api/admin/settings', requireAuth, (req, res) => {
   if(!req.user || req.user.role !== 'admin') return res.status(403).json({ message: 'Acceso restringido' });
   try{

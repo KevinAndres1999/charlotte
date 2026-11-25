@@ -1,0 +1,688 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gestión Docente | Charlotte</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <script>
+        window.FIREBASE_CONFIG = {
+            apiKey: "AIzaSyC5QpmTOMpI36qczNrQmicpMmnQC8PZCe8",
+            authDomain: "charlotte-a0d47.firebaseapp.com",
+            projectId: "charlotte-a0d47",
+            storageBucket: "charlotte-a0d47.firebasestorage.app",
+            messagingSenderId: "971007838036",
+            appId: "1:971007838036:web:381b5c516ba841fef12ac1"
+        };
+    </script>
+    <style>
+        :root {
+            --bg: #f5f8fc;
+            --ink: #0f172a;
+            --muted: #475569;
+            --brand: #0f766e;
+            --brand-2: #155e75;
+            --line: #dbe3ef;
+            --card: #ffffff;
+            --danger: #b91c1c;
+            --ok: #0f766e;
+        }
+
+        * { box-sizing: border-box; }
+
+        body {
+            margin: 0;
+            font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+            color: var(--ink);
+            background:
+                radial-gradient(circle at 0% -10%, rgba(21, 94, 117, 0.18), transparent 45%),
+                radial-gradient(circle at 100% 0%, rgba(15, 118, 110, 0.12), transparent 32%),
+                var(--bg);
+        }
+
+        .topbar {
+            position: sticky;
+            top: 0;
+            z-index: 20;
+            color: #fff;
+            background: linear-gradient(120deg, var(--brand-2), var(--brand));
+            box-shadow: 0 8px 20px rgba(15, 23, 42, 0.22);
+        }
+
+        .topbar-inner {
+            max-width: 1100px;
+            margin: 0 auto;
+            padding: 14px 16px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .title {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-weight: 700;
+            letter-spacing: 0.2px;
+        }
+
+        .topbar-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+        .btn {
+            border: 0;
+            border-radius: 9px;
+            padding: 9px 12px;
+            cursor: pointer;
+            font-weight: 700;
+            transition: transform 0.15s ease, opacity 0.15s ease;
+        }
+
+        .btn:hover { transform: translateY(-1px); }
+
+        .btn-soft { background: rgba(255, 255, 255, 0.18); color: #fff; }
+        .btn-danger { background: rgba(127, 29, 29, 0.85); color: #fff; }
+
+        .container {
+            max-width: 1100px;
+            margin: 18px auto;
+            padding: 0 14px 24px;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+
+        .card {
+            background: var(--card);
+            border: 1px solid var(--line);
+            border-radius: 14px;
+            box-shadow: 0 5px 18px rgba(15, 23, 42, 0.06);
+            padding: 18px;
+        }
+
+        .lead {
+            margin: 0;
+            color: var(--muted);
+        }
+
+        .stats {
+            margin-top: 14px;
+            display: grid;
+            grid-template-columns: repeat(3, minmax(140px, 1fr));
+            gap: 10px;
+        }
+
+        .stat {
+            border: 1px solid var(--line);
+            border-radius: 12px;
+            background: #f8fafc;
+            padding: 10px;
+        }
+
+        .stat .k { font-size: 1.45rem; font-weight: 700; color: var(--brand-2); }
+        .stat .l { font-size: 0.8rem; color: var(--muted); text-transform: uppercase; font-weight: 700; }
+
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+            gap: 10px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 6px;
+            color: var(--muted);
+            font-size: 0.8rem;
+            text-transform: uppercase;
+            font-weight: 700;
+        }
+
+        input, textarea, select {
+            width: 100%;
+            border: 2px solid #d7e0ec;
+            border-radius: 9px;
+            font: inherit;
+            padding: 10px;
+            color: var(--ink);
+            background: #fff;
+        }
+
+        textarea { resize: vertical; min-height: 110px; }
+
+        .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+
+        .btn-main { background: var(--brand); color: #fff; }
+        .btn-alt { background: #64748b; color: #fff; }
+        .btn-info { background: #0ea5e9; color: #fff; }
+
+        .state {
+            margin-top: 10px;
+            min-height: 20px;
+            color: var(--muted);
+            font-size: 0.92rem;
+        }
+        .state.error { color: var(--danger); }
+        .state.ok { color: var(--ok); }
+
+        .assign-list { display: flex; flex-direction: column; gap: 10px; }
+
+        .assign-item {
+            border: 1px solid #e2e8f0;
+            border-radius: 12px;
+            padding: 12px;
+            background: #fafafa;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        .assign-item .name { font-weight: 700; }
+        .assign-item .meta { margin-top: 4px; color: #64748b; font-size: 0.85rem; }
+        .assign-actions { display: flex; gap: 8px; }
+
+        .tiny-btn {
+            border: 0;
+            border-radius: 8px;
+            color: #fff;
+            padding: 8px 11px;
+            font-size: 0.83rem;
+            cursor: pointer;
+            font-weight: 700;
+        }
+
+        .tiny-edit { background: #0ea5e9; }
+        .tiny-delete { background: #ef4444; }
+
+        @media (max-width: 820px) {
+            .stats { grid-template-columns: 1fr; }
+            .topbar-inner { align-items: flex-start; flex-direction: column; }
+        }
+    </style>
+</head>
+<body>
+    <header class="topbar">
+        <div class="topbar-inner">
+            <div class="title">
+                <i class="fas fa-chalkboard-user"></i>
+                Gestión Docente
+            </div>
+            <div class="topbar-actions">
+                <button id="goPanelBtn" class="btn btn-soft"><i class="fas fa-table-columns"></i> Ir al panel</button>
+                <button id="goAdminBtn" class="btn btn-soft"><i class="fas fa-shield-halved"></i> Ir a admin</button>
+                <button id="logoutBtn" class="btn btn-danger"><i class="fas fa-sign-out-alt"></i> Cerrar sesión</button>
+            </div>
+        </div>
+    </header>
+
+    <main class="container">
+        <section class="card">
+            <h2 style="margin:0 0 6px 0;">Asignaciones de Docentes</h2>
+            <p class="lead">Módulo independiente para gestionar asignaciones de estudiantes y programas.</p>
+            <p class="lead">Solo los administradores pueden gestionar accesos. Cada docente tiene una asignación que se reemplaza al guardar.</p>
+            <p class="lead">Antes de crear nuevas asignaciones, usa «Preparar accesos existentes» una sola vez. Si el programa de un estudiante cambia, actualízalo desde la administración de usuarios.</p>
+            <div class="stats">
+                <div class="stat"><div id="statTeachers" class="k">0</div><div class="l">Docentes</div></div>
+                <div class="stat"><div id="statAssignments" class="k">0</div><div class="l">Asignaciones</div></div>
+                <div class="stat"><div id="statStudents" class="k">0</div><div class="l">Estudiantes</div></div>
+            </div>
+        </section>
+
+        <section class="card">
+            <h3 style="margin:0 0 10px 0;">Crear / Editar Asignación</h3>
+            <input type="hidden" id="assignmentId" value="">
+            <div class="grid">
+                <div>
+                    <label for="teacherSelect">Docente</label>
+                    <select id="teacherSelect"></select>
+                </div>
+                <div>
+                    <label for="programasInput">Programas (separados por coma)</label>
+                    <input id="programasInput" type="text" placeholder="Belleza Integral, Panadería y Pastelería">
+                </div>
+            </div>
+            <div class="grid" style="margin-top:10px;">
+                <div>
+                    <label for="emailsInput">Emails de estudiantes (uno por línea)</label>
+                    <textarea id="emailsInput" placeholder="alumno1@email.com&#10;alumno2@email.com"></textarea>
+                </div>
+                <div>
+                    <label for="idsInput">IDs de estudiantes (uno por línea)</label>
+                    <textarea id="idsInput" placeholder="userDocId1&#10;userDocId2"></textarea>
+                </div>
+            </div>
+            <div class="actions">
+                <button id="saveBtn" class="btn btn-main"><i class="fas fa-save"></i> Guardar</button>
+                <button id="clearBtn" class="btn btn-alt"><i class="fas fa-broom"></i> Limpiar</button>
+                <button id="reloadBtn" class="btn btn-info"><i class="fas fa-rotate"></i> Recargar</button>
+                <button id="syncBtn" class="btn btn-info" type="button">Preparar accesos existentes</button>
+            </div>
+            <p id="formState" class="state"></p>
+        </section>
+
+        <section class="card">
+            <h3 style="margin:0 0 10px 0;">Asignaciones Actuales</h3>
+            <div id="assignmentsList" class="assign-list"></div>
+        </section>
+    </main>
+
+    <script type="module">
+        import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-app.js';
+        import { getAuth, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-auth.js';
+        import {
+            getFirestore,
+            collection,
+            getDocs,
+            getDoc,
+            doc,
+            setDoc,
+            deleteDoc,
+            writeBatch
+        } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-firestore.js';
+
+        const currentUserRaw = sessionStorage.getItem('currentUser');
+        const currentUser = currentUserRaw ? JSON.parse(currentUserRaw) : null;
+
+        if (!currentUser) {
+            window.location.href = 'login.html';
+            throw new Error('Sesion no encontrada');
+        }
+
+        const role = (currentUser.role || '').toString().toLowerCase();
+        const allowed = role === 'admin' || role === 'superadmin';
+        if (!allowed) {
+            window.location.href = 'login.html';
+            throw new Error('Rol sin acceso a gestion docente');
+        }
+
+        const app = initializeApp(window.FIREBASE_CONFIG);
+        const db = getFirestore(app);
+        const auth = getAuth(app);
+
+        const teacherSelect = document.getElementById('teacherSelect');
+        const assignmentIdInput = document.getElementById('assignmentId');
+        const programasInput = document.getElementById('programasInput');
+        const emailsInput = document.getElementById('emailsInput');
+        const idsInput = document.getElementById('idsInput');
+        const formState = document.getElementById('formState');
+        const assignmentsList = document.getElementById('assignmentsList');
+
+        const statTeachers = document.getElementById('statTeachers');
+        const statAssignments = document.getElementById('statAssignments');
+        const statStudents = document.getElementById('statStudents');
+
+        const saveBtn = document.getElementById('saveBtn');
+        const clearBtn = document.getElementById('clearBtn');
+        const reloadBtn = document.getElementById('reloadBtn');
+        const syncBtn = document.getElementById('syncBtn');
+        const goPanelBtn = document.getElementById('goPanelBtn');
+        const goAdminBtn = document.getElementById('goAdminBtn');
+        const logoutBtn = document.getElementById('logoutBtn');
+
+        let teachersCache = [];
+        let studentsCache = [];
+        let assignmentsCache = [];
+        let legacyAssignments = [];
+
+        function normalizeText(value) {
+            return (value || '')
+                .toString()
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .toLowerCase()
+                .trim();
+        }
+
+        function esc(value) {
+            if (!value) return '';
+            return String(value)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+
+        function toArray(value) {
+            if (Array.isArray(value)) return value;
+            if (value == null || value === '') return [];
+            return [value];
+        }
+
+        function splitComma(value) {
+            return String(value || '').split(',').map((x) => x.trim()).filter(Boolean);
+        }
+
+        function splitLines(value) {
+            return String(value || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+        }
+
+        function unique(values) {
+            return Array.from(new Set((values || []).filter(Boolean)));
+        }
+
+        function state(message, isError = false) {
+            formState.textContent = message;
+            formState.className = isError ? 'state error' : 'state ok';
+        }
+
+        function clearForm() {
+            assignmentIdInput.value = '';
+            programasInput.value = '';
+            emailsInput.value = '';
+            idsInput.value = '';
+            if (role === 'admin') {
+                teacherSelect.value = '';
+            }
+            state('Formulario limpio.');
+        }
+
+        function updateStats() {
+            statTeachers.textContent = String(teachersCache.length);
+            statAssignments.textContent = String(assignmentsCache.length);
+            statStudents.textContent = String(studentsCache.length);
+        }
+
+        function renderTeacherSelect() {
+            if (!teachersCache.length) {
+                teacherSelect.innerHTML = '<option value="">No hay docentes disponibles</option>';
+                return;
+            }
+
+            const options = teachersCache
+                .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'es'))
+                .map((teacher) => {
+                    const label = `${teacher.name || 'Sin nombre'} (${teacher.email || 'sin correo'})`;
+                    return `<option value="${esc(teacher.id)}">${esc(label)}</option>`;
+                }).join('');
+
+            teacherSelect.innerHTML = `<option value="">Selecciona un docente</option>${options}`;
+
+            if (role === 'teacher' || role === 'docente') {
+                const match = teachersCache.find((x) => x.id === currentUser.id || normalizeText(x.email) === normalizeText(currentUser.email));
+                if (match) teacherSelect.value = match.id;
+                teacherSelect.disabled = true;
+            }
+        }
+
+        function loadInForm(assignment) {
+            assignmentIdInput.value = assignment.id || '';
+            programasInput.value = Array.isArray(assignment.programas) ? assignment.programas.join(', ') : '';
+            emailsInput.value = Array.isArray(assignment.emails) ? assignment.emails.join('\n') : '';
+            idsInput.value = Array.isArray(assignment.studentIds) ? assignment.studentIds.join('\n') : '';
+            if (assignment.teacherId) teacherSelect.value = assignment.teacherId;
+            state('Modo edición activo.');
+        }
+
+        function renderAssignments() {
+            if (!assignmentsCache.length) {
+                assignmentsList.innerHTML = '<div class="assign-item"><div class="meta">No hay asignaciones creadas todavía.</div></div>';
+                return;
+            }
+
+            assignmentsList.innerHTML = assignmentsCache.map((assignment) => {
+                const teacherLabel = assignment.teacherName || assignment.teacherEmail || 'Docente no identificado';
+                const programas = toArray(assignment.programas);
+                const emails = toArray(assignment.emails);
+                const ids = toArray(assignment.studentIds);
+
+                return `
+                    <div class="assign-item">
+                        <div>
+                            <div class="name">${esc(teacherLabel)}</div>
+                            <div class="meta">Programas: ${esc(programas.join(', ') || 'Sin programas')}</div>
+                            <div class="meta">Emails: ${emails.length} | IDs: ${ids.length}</div>
+                        </div>
+                        <div class="assign-actions">
+                            <button class="tiny-btn tiny-edit" data-action="edit" data-id="${esc(assignment.id)}"><i class="fas fa-pen"></i> Editar</button>
+                            <button class="tiny-btn tiny-delete" data-action="delete" data-id="${esc(assignment.id)}"><i class="fas fa-trash"></i> Eliminar</button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        async function loadData() {
+            state('Cargando docentes, estudiantes y asignaciones...');
+
+            const usersSnap = await getDocs(collection(db, 'users'));
+            const allUsers = usersSnap.docs.map((d) => ({ ...d.data(), id: d.id }));
+
+            teachersCache = allUsers.filter((u) => {
+                const r = normalizeText(u.role || u.rol);
+                return r === 'teacher' || r === 'docente';
+            });
+
+            studentsCache = allUsers.filter((u) => {
+                const r = normalizeText(u.role || u.rol);
+                return r === 'student' || r === 'estudiante';
+            });
+
+            const allAssignmentsSnap = await getDocs(collection(db, 'project_teacher_access'));
+            assignmentsCache = allAssignmentsSnap.docs.map((d) => ({ ...d.data(), id: d.id }));
+            const legacySnapshot = await getDocs(collection(db, 'teacher_assignments'));
+            legacyAssignments = legacySnapshot.docs.map(d => ({ ...d.data(), id: d.id }));
+
+            renderTeacherSelect();
+            renderAssignments();
+            updateStats();
+
+            if (!teachersCache.length) {
+                state('No se detectaron docentes con rol teacher/docente.', true);
+            } else {
+                state('Datos cargados correctamente.');
+            }
+        }
+
+        async function saveAssignment() {
+            if (!(await getDoc(doc(db, 'project_access_setup', 'initial'))).exists()) {
+                throw new Error('Primero prepara los accesos existentes.');
+            }
+            const editingId = assignmentIdInput.value.trim();
+            const teacherId = teacherSelect.value;
+            const teacher = teachersCache.find((t) => t.id === teacherId);
+
+            const programas = unique(splitComma(programasInput.value));
+            const studentEmails = unique(splitLines(emailsInput.value).map((x) => x.toLowerCase()));
+            const studentIds = unique(splitLines(idsInput.value));
+
+            if (!teacherId || !teacher) {
+                state('Debes seleccionar un docente válido.', true);
+                return;
+            }
+
+            if (!programas.length && !studentEmails.length && !studentIds.length) {
+                state('Define al menos un programa, un email o un ID de estudiante.', true);
+                return;
+            }
+
+            const payload = {
+                teacherId: teacher.id,
+                teacherEmail: (teacher.email || '').toLowerCase() || null,
+                teacherName: teacher.name || null,
+                programas,
+                programs: programas.map(normalizeText),
+                emails: studentEmails,
+                studentIds,
+                updatedAt: new Date(),
+                updatedBy: currentUser.email || 'admin'
+            };
+
+            if (editingId && editingId !== teacherId) throw new Error('No se puede cambiar el docente de una asignación existente.');
+            if (!editingId && assignmentsCache.some(a => a.id === teacherId)) {
+                throw new Error('Este docente ya tiene una asignación. Edítala para evitar sobrescribirla.');
+            }
+            await setDoc(doc(db, 'project_teacher_access', teacherId), payload);
+
+            await loadData();
+            clearForm();
+            state('Asignación guardada correctamente.');
+        }
+
+        async function deleteAssignment(assignmentId) {
+            if (!assignmentId) return;
+            if (!(await getDoc(doc(db, 'project_access_setup', 'initial'))).exists()) {
+                throw new Error('Primero prepara los accesos existentes.');
+            }
+            if (!confirm('¿Eliminar esta asignación docente?')) return;
+            await deleteDoc(doc(db, 'project_teacher_access', assignmentId));
+            await loadData();
+            state('Asignación eliminada correctamente.');
+        }
+
+        async function prepararAccesos() {
+            if (!confirm('Se prepararán los accesos existentes una sola vez. Las asignaciones actuales no se eliminarán. ¿Continuar?')) return;
+            const marker = doc(db, 'project_access_setup', 'initial');
+            if ((await getDoc(marker)).exists()) throw new Error('La preparación inicial ya se realizó; edita las asignaciones directamente.');
+            if (assignmentsCache.length) throw new Error('Ya existen accesos nuevos. No se pueden importar asignaciones antiguas automáticamente.');
+            const teacherMap = new Map(teachersCache.map(user => [user.id, user]));
+            const byEmail = new Map();
+            const registry = new Map();
+            for (const student of studentsCache) {
+                const email = String(student.email || '').trim().toLowerCase();
+                if (!email || email.includes('/') || !email.includes('@')) throw new Error(`El estudiante ${student.id} no tiene un correo válido.`);
+                if (registry.has(email)) throw new Error(`Hay estudiantes con el mismo correo: ${email}.`);
+                if (student.firebaseUID && student.firebaseUID !== student.id) throw new Error(`El UID del estudiante ${email} no coincide con su perfil.`);
+                const programa = student.programa || '';
+                if (typeof programa !== 'string') throw new Error(`Programa inválido para ${email}.`);
+                registry.set(email, { studentId: student.id, program: normalizeText(programa), programOriginal: programa });
+            }
+            for (const teacher of teachersCache) {
+                const email = String(teacher.email || '').trim().toLowerCase();
+                if (!email || byEmail.has(email)) throw new Error('Hay docentes sin correo o con correos duplicados.');
+                if (teacher.firebaseUID && teacher.firebaseUID !== teacher.id) throw new Error(`El UID del docente ${email} no coincide con su perfil.`);
+                byEmail.set(email, teacher);
+            }
+            const access = new Map();
+            for (const assignment of legacyAssignments) {
+                const idTeacher = assignment.teacherId ? teacherMap.get(String(assignment.teacherId)) : null;
+                const emailTeacher = assignment.teacherEmail ? byEmail.get(String(assignment.teacherEmail).trim().toLowerCase()) : null;
+                if ((assignment.teacherId && !idTeacher) || (assignment.teacherEmail && !emailTeacher) ||
+                    (!idTeacher && !emailTeacher) || (idTeacher && emailTeacher && idTeacher.id !== emailTeacher.id)) {
+                    throw new Error(`Revisa el docente de la asignación ${assignment.id}.`);
+                }
+                const teacher = idTeacher || emailTeacher;
+                const entry = access.get(teacher.id) || {
+                    teacherId: teacher.id, teacherEmail: teacher.email.toLowerCase(), teacherName: teacher.name || '',
+                    programas: [], emails: [], studentIds: []
+                };
+                const asList = (value, label) => {
+                    const items = value == null || value === '' ? [] : Array.isArray(value) ? value : [value];
+                    if (items.some(item => typeof item !== 'string' || !item.trim())) throw new Error(`${label} inválido en ${assignment.id}.`);
+                    return items.map(item => item.trim());
+                };
+                const programs = asList(assignment.programas, 'Programa');
+                const emails = asList(assignment.studentEmails, 'Correo').map(email => email.toLowerCase());
+                const ids = asList(assignment.studentIds, 'ID');
+                if (!programs.length && !emails.length && !ids.length) throw new Error(`La asignación ${assignment.id} está vacía.`);
+                if (emails.some(email => !registry.has(email))) throw new Error(`Hay un estudiante no identificado en ${assignment.id}.`);
+                if (ids.some(id => !studentsCache.some(student => student.id === id))) throw new Error(`Hay un ID de estudiante no identificado en ${assignment.id}.`);
+                entry.programas.push(...programs);
+                entry.emails.push(...emails);
+                entry.studentIds.push(...ids);
+                access.set(teacher.id, entry);
+            }
+            if (registry.size + access.size + 1 > 450) throw new Error('Hay demasiados registros para una preparación atómica; no se modificó ningún dato.');
+            const batch = writeBatch(db);
+            for (const [email, student] of registry) batch.set(doc(db, 'project_student_registry', email), student);
+            for (const [uid, entry] of access) {
+                entry.programas = unique(entry.programas);
+                entry.emails = unique(entry.emails);
+                entry.studentIds = unique(entry.studentIds);
+                entry.programs = unique(entry.programas.map(normalizeText));
+                batch.set(doc(db, 'project_teacher_access', uid), entry);
+            }
+            batch.set(marker, { completedAt: new Date(), completedBy: auth.currentUser.uid });
+            await batch.commit();
+            await loadData();
+            state('Accesos existentes preparados correctamente.');
+        }
+
+        function setupEvents() {
+            saveBtn.addEventListener('click', async () => {
+                try {
+                    await saveAssignment();
+                } catch (error) {
+                    console.error(error);
+                    state(`No se pudo guardar la asignación: ${error.message}`, true);
+                }
+            });
+
+            clearBtn.addEventListener('click', clearForm);
+            reloadBtn.addEventListener('click', async () => {
+                try {
+                    await loadData();
+                } catch (error) {
+                    console.error(error);
+                    state('No se pudieron recargar los datos.', true);
+                }
+            });
+            syncBtn.addEventListener('click', async () => {
+                syncBtn.disabled = true;
+                try { await prepararAccesos(); }
+                catch (error) {
+                    console.error('Error preparando accesos:', error);
+                    state(`No se prepararon los accesos: ${error.message}`, true);
+                } finally { syncBtn.disabled = false; }
+            });
+
+            assignmentsList.addEventListener('click', async (event) => {
+                const button = event.target.closest('[data-action]');
+                if (!button) return;
+
+                const action = button.getAttribute('data-action');
+                const assignmentId = button.getAttribute('data-id');
+                const assignment = assignmentsCache.find((a) => a.id === assignmentId);
+
+                if (action === 'edit' && assignment) {
+                    loadInForm(assignment);
+                    return;
+                }
+
+                if (action === 'delete') {
+                    try {
+                        await deleteAssignment(assignmentId);
+                    } catch (error) {
+                        console.error(error);
+                        state('No se pudo eliminar la asignación.', true);
+                    }
+                }
+            });
+
+            goPanelBtn.addEventListener('click', () => { window.location.href = 'docente.html'; });
+            goAdminBtn.addEventListener('click', () => { window.location.href = 'admin.html'; });
+            logoutBtn.addEventListener('click', () => {
+                sessionStorage.clear();
+                window.location.href = 'login.html';
+            });
+        }
+
+        async function init() {
+            setupEvents();
+            try {
+                const firebaseUser = await new Promise((resolve, reject) => {
+                    const unsubscribe = onAuthStateChanged(auth, user => { unsubscribe(); resolve(user); }, reject);
+                });
+                if (!firebaseUser || !firebaseUser.emailVerified ||
+                    firebaseUser.email?.trim().toLowerCase() !== String(currentUser.email || '').trim().toLowerCase()) {
+                    throw new Error('Inicia sesión con tu cuenta de administrador y verifica tu correo.');
+                }
+                const profile = await getDoc(doc(db, 'users', firebaseUser.uid));
+                if (!profile.exists() || !['admin', 'superadmin'].includes(String(profile.data().role || profile.data().rol || '').toLowerCase())) {
+                    throw new Error('Solo un administrador puede gestionar asignaciones.');
+                }
+                await loadData();
+            } catch (error) {
+                console.error(error);
+                saveBtn.disabled = true;
+                syncBtn.disabled = true;
+                reloadBtn.disabled = true;
+                state(`Error cargando datos iniciales: ${error.message}`, true);
+            }
+        }
+
+        init();
+    </script>
+</body>
+</html>

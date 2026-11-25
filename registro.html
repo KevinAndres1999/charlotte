@@ -238,7 +238,7 @@
     <script type="module">
         import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-app.js';
         import { getFirestore, collection, addDoc, query, where, getDocs, doc, setDoc } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-firestore.js';
-        import { getAuth, createUserWithEmailAndPassword } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-auth.js';
+        import { getAuth, createUserWithEmailAndPassword, deleteUser, sendEmailVerification } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-auth.js';
 
         const firebaseConfig = window.FIREBASE_CONFIG;
 
@@ -277,7 +277,7 @@
             
             const password = document.getElementById('password').value;
             const confirmPassword = document.getElementById('confirmPassword').value;
-            const email = document.getElementById('email').value;
+            const email = document.getElementById('email').value.trim().toLowerCase();
             const submitBtn = registerForm.querySelector('.btn-register');
 
             if (password !== confirmPassword) {
@@ -294,6 +294,8 @@
             submitBtn.disabled = true;
             submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Creando cuenta...';
 
+            let createdAuthUser = null;
+
             try {
                 // Verificar si el email ya existe en usuarios
                 const q = query(collection(db, 'users'), where('email', '==', email));
@@ -306,23 +308,10 @@
                     return;
                 }
 
-                const studentData = {
-                    name: document.getElementById('name').value,
-                    email: email,
-                    cedula: document.getElementById('cedula').value,
-                    telefono: document.getElementById('telefono').value,
-                    programa: document.getElementById('programa').value,
-                    sede: document.getElementById('sede').value,
-                    password: password,
-                    status: 'pending',
-                    registeredDate: new Date().toISOString()
-                };
-
-                console.log('Enviando datos a Firestore:', studentData);
-                
                 // Usar Firebase Auth para crear usuario (seguro)
                 const userCredential = await createUserWithEmailAndPassword(auth, email, password);
                 const firebaseUID = userCredential.user.uid;
+                createdAuthUser = userCredential.user;
                 
                 // Preparar datos del usuario pendiente
                 const pendingDoc = {
@@ -344,23 +333,44 @@
                 // IMPORTANTE: Solo guardar en pendingStudents (NO en users)
                 // El usuario solo se creará en 'users' cuando sea aprobado por el admin
                 await setDoc(doc(db, 'pendingStudents', firebaseUID), pendingDoc);
-                
+                createdAuthUser = null;
                 console.log('Usuario registrado y pendiente de aprobación - UID:', firebaseUID);
-                showMessage('¡Cuenta creada exitosamente! Espera la aprobación del administrador.', 'success');
-                
-                setTimeout(() => {
-                    window.location.href = 'login.html';
-                }, 2000);
+                try {
+                    await sendEmailVerification(userCredential.user);
+                    showMessage('Cuenta creada. Revisa tu correo y verifica tu dirección; también debes esperar la aprobación del administrador.', 'success');
+                    setTimeout(() => {
+                        window.location.href = 'login.html';
+                    }, 6000);
+                } catch (verificationError) {
+                    console.error('No se pudo enviar el correo de verificación:', verificationError);
+                    showMessage('Tu cuenta y solicitud fueron creadas, pero no se pudo enviar el correo de verificación. Espera la aprobación; luego podrás solicitar el enlace al abrir Mi Proyecto.', 'error');
+                    submitBtn.innerHTML = 'Solicitud enviada';
+                }
             } catch (error) {
                 console.error('Error:', error);
                 let errorMessage = 'Error al registrar. Intenta de nuevo.';
                 
                 if (error.code === 'auth/email-already-in-use') {
-                    errorMessage = 'Este correo ya está registrado. Por favor inicia sesión.';
+                    // Auth es la fuente de verdad: solo bloquear si la cuenta aún existe allí.
+                    const pendingQuery = query(collection(db, 'pendingStudents'), where('email', '==', email));
+                    const pendingSnapshot = await getDocs(pendingQuery);
+                    errorMessage = pendingSnapshot.empty
+                        ? 'Este correo ya está registrado. Si no puedes iniciar sesión, utiliza “¿Olvidaste tu contraseña?”.'
+                        : 'Tu registro ya está en proceso de aprobación. Por favor espera a que sea revisado por el administrador.';
                 } else if (error.code === 'auth/invalid-email') {
                     errorMessage = 'El correo electrónico no es válido.';
                 } else if (error.code === 'auth/weak-password') {
                     errorMessage = 'La contraseña debe tener al menos 6 caracteres.';
+                }
+
+                // Si Auth creó la cuenta pero Firestore falló, evitar una cuenta huérfana.
+                if (createdAuthUser) {
+                    try {
+                        await deleteUser(createdAuthUser);
+                        console.warn('Cuenta de Firebase Auth revertida después de un fallo en Firestore.');
+                    } catch (rollbackError) {
+                        console.error('No se pudo revertir la cuenta creada en Firebase Auth:', rollbackError);
+                    }
                 }
                 
                 showMessage(errorMessage, 'error');

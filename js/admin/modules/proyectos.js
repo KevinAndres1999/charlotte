@@ -516,13 +516,20 @@ async function loadProjectFeedback(projectId) {
 }
 
 // Exportar funciones globalmente
-window.loadProjects = loadProjects;
-window.reviewProject = reviewProject;
-window.saveProjectFeedback = saveProjectFeedback;
-window.loadProjectFeedback = loadProjectFeedback;
-window.getStepDescription = getStepDescription;
-window.filterProjects = filterProjects;
-window.deleteProject = deleteProject;
+// No sobrescribir funciones que admin.html ya define inline (p.ej. loadProjects
+// maneja la verificación de correo del administrador antes de consultar /projects).
+function exposeIfMissing(name, fn) {
+    if (typeof window[name] !== 'function') {
+        window[name] = fn;
+    }
+}
+exposeIfMissing('loadProjects', loadProjects);
+exposeIfMissing('reviewProject', reviewProject);
+exposeIfMissing('saveProjectFeedback', saveProjectFeedback);
+exposeIfMissing('loadProjectFeedback', loadProjectFeedback);
+exposeIfMissing('getStepDescription', getStepDescription);
+exposeIfMissing('filterProjects', filterProjects);
+exposeIfMissing('deleteProject', deleteProject);
 
 // Exportar como módulo ES6 para compatibilidad
 export default {
@@ -532,12 +539,8 @@ export default {
         this.exposeToGlobal();
     },
     exposeToGlobal: function() {
-        if (typeof window.loadProjects !== 'function') {
-            window.loadProjects = loadProjects;
-        }
-        if (typeof window.loadProjectFeedback !== 'function') {
-            window.loadProjectFeedback = loadProjectFeedback;
-        }
+        exposeIfMissing('loadProjects', loadProjects);
+        exposeIfMissing('loadProjectFeedback', loadProjectFeedback);
         console.log('✅ Funciones de Proyectos expuestas al ámbito global');
     }
 };

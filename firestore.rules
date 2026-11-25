@@ -6,13 +6,97 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function roleValue(data) {
+      return data.get('role', '') is string && data.get('role', '') != ''
+        ? data.get('role', '').lower()
+        : (data.get('rol', '') is string ? data.get('rol', '').lower() : '');
+    }
+
+    function isPrivilegedRole(data) {
+      return roleValue(data) in ['admin', 'superadmin', 'teacher', 'docente'];
+    }
+
+    function isAdminUser() {
+      return isAuthenticated()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && roleValue(get(/databases/$(database)/documents/users/$(request.auth.uid)).data) in ['admin', 'superadmin'];
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function verifiedProjectUser() {
+      return isAuthenticated()
+        && request.auth.token.get('email', null) is string
+        && request.auth.token.get('email_verified', false) == true;
+    }
+
+    function projectRole(roles) {
+      return verifiedProjectUser()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && roleValue(get(/databases/$(database)/documents/users/$(request.auth.uid)).data) in roles;
+    }
+
+    function projectAdmin() {
+      return projectRole(['admin', 'superadmin']);
+    }
+
+    function projectOwner(email) {
+      return projectRole(['student', 'estudiante'])
+        && request.auth.token.email.lower() == email.lower();
+    }
+
+    function validProjectStudent(email, student) {
+      let studentId = student.get('studentId', '');
+      let userPath = /databases/$(database)/documents/users/$(studentId);
+      return studentId is string && studentId != ''
+        && exists(userPath)
+        && roleValue(get(userPath).data) in ['student', 'estudiante']
+        && get(userPath).data.get('email', null) is string
+        && get(userPath).data.email.lower() == email.lower();
+    }
+
+    function assignedProjectTeacher(email) {
+      let accessPath = /databases/$(database)/documents/project_teacher_access/$(request.auth.uid);
+      let studentPath = /databases/$(database)/documents/project_student_registry/$(email.lower());
+      return projectRole(['teacher', 'docente'])
+        && exists(accessPath)
+        && (
+          (get(accessPath).data.get('emails', []) is list
+            && email.lower() in get(accessPath).data.get('emails', []))
+          || (exists(studentPath) && validProjectStudent(email, get(studentPath).data)
+            && (
+              (get(accessPath).data.get('studentIds', []) is list
+                && get(studentPath).data.get('studentId', '') is string
+                && get(studentPath).data.get('studentId', '') != ''
+                && get(studentPath).data.get('studentId', '') in get(accessPath).data.get('studentIds', []))
+              || (get(accessPath).data.get('programs', []) is list
+                && get(studentPath).data.get('program', '') is string
+                && get(studentPath).data.get('program', '') != ''
+                && get(studentPath).data.get('programOriginal', null) is string
+                && get(/databases/$(database)/documents/users/$(get(studentPath).data.studentId)).data.get('programa', null) == get(studentPath).data.programOriginal
+                && get(studentPath).data.get('program', '') in get(accessPath).data.get('programs', []))
+            ))
+        );
+    }
+
     // USUARIOS
     // Lectura pública temporal: necesaria para la búsqueda por email durante el login
     // (antes de que Firebase Auth esté activo). Restringir a isAuthenticated() una vez
     // que todos los usuarios legados hayan sido migrados a Firebase Auth.
     match /users/{userId} {
       allow read: if true;
-      allow write: if isAuthenticated();
+      allow create: if isAdminUser()
+        || (isOwner(userId) && !isPrivilegedRole(request.resource.data));
+      allow update: if isAdminUser()
+        || (isOwner(userId)
+          && !isPrivilegedRole(resource.data)
+          && !isPrivilegedRole(request.resource.data)
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['programa', 'email'])
+            || !(resource.data.get('email', null) is string)
+            || !exists(/databases/$(database)/documents/project_student_registry/$(resource.data.email.lower()))));
+      allow delete: if isAdminUser();
     }
 
     // CONFIG - Solo usuarios autenticados pueden leer (protege API keys como OpenRouter)
@@ -33,6 +117,8 @@ service cloud.firestore {
     // ACTIVIDADES
     match /activities/{document} { allow read: if true; allow write: if isAuthenticated(); }
     match /actividades_interactivas/{document} { allow read: if true; allow write: if isAuthenticated(); }
+    match /clasesInteractivas/{document} { allow read: if isAuthenticated(); allow write: if isAuthenticated(); }
+    match /clasesInteractivasProgreso/{document} { allow read: if isAuthenticated(); allow write: if isAuthenticated(); }
 
     // MATERIALES
     match /materials/{document} { allow read: if true; allow write: if isAuthenticated(); }
@@ -74,6 +160,9 @@ service cloud.firestore {
     match /entregas_interactivas/{document} { allow read, write: if isAuthenticated(); }
     match /calificaciones_modulos/{document} { allow read, write: if isAuthenticated(); }
     match /calificaciones_practicas/{document} { allow read, write: if isAuthenticated(); }
+    match /admin_calificaciones_audit/{document} {
+      allow read, write: if isAdminUser();
+    }
 
     // FOROS
     match /foros/{document} { allow read, write: if isAuthenticated(); }
@@ -88,13 +177,46 @@ service cloud.firestore {
     // RECURSOS Y PROYECTOS
     match /fotos/{document} { allow read, write: if isAuthenticated(); }
     match /recursos/{document} { allow read, write: if isAuthenticated(); }
-    match /projects/{document} { allow read, write: if isAuthenticated(); }
+    match /projects/{email} {
+      allow get: if projectOwner(email) || projectAdmin() || assignedProjectTeacher(email);
+      allow list: if projectAdmin();
+      allow create, update: if projectOwner(email) || projectAdmin();
+      allow delete: if projectAdmin();
+    }
     match /proyectos/{document} { allow read, write: if isAuthenticated(); }
-    match /project_feedback/{document} { allow read, write: if isAuthenticated(); }
+    match /project_feedback/{email} {
+      allow get: if projectOwner(email) || projectAdmin() || assignedProjectTeacher(email);
+      allow list: if projectAdmin();
+      allow create, update: if (projectAdmin() || assignedProjectTeacher(email))
+        && request.resource.data.get('teacherEmail', null) is string
+        && request.resource.data.teacherEmail.lower() == request.auth.token.email.lower();
+      allow delete: if projectAdmin();
+    }
+
+    match /project_teacher_access/{uid} {
+      allow get: if projectAdmin() || (projectRole(['teacher', 'docente']) && request.auth.uid == uid);
+      allow list, write: if projectAdmin();
+    }
+
+    match /project_student_registry/{email} {
+      allow read, write: if projectAdmin();
+    }
+
+    match /teacher_assignments/{assignment} {
+      allow read: if projectAdmin();
+    }
+
+    match /project_access_setup/{document} {
+      allow read: if projectAdmin();
+      allow create: if projectAdmin() && document == 'initial';
+    }
 
     // ESTUDIANTES
     match /approvedStudents/{document} { allow read, write: if isAuthenticated(); }
-    match /pendingStudents/{document} { allow read, write: if isAuthenticated(); }
+    match /pendingStudents/{document} {
+      allow create: if isAuthenticated() && request.auth.uid == document && !isPrivilegedRole(request.resource.data);
+      allow read, update, delete: if isAdminUser();
+    }
 
     // CONTACTOS
     match /contactos/{document} { allow read, write: if isAuthenticated(); }

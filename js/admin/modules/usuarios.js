@@ -6,7 +6,7 @@
 
 // Usar db global de admin.html
 const db = window.db;
-const { collection, getDocs, query, where, doc, setDoc, updateDoc, deleteDoc, addDoc } = window;
+const { collection, getDocs, query, where, doc, setDoc, updateDoc, deleteDoc, addDoc, getDoc } = window;
 
 // Helper para updateDoc: usa window.updateDoc si existe, si no usa setDoc con merge
 const _updateDoc = window.updateDoc ||
@@ -54,6 +54,120 @@ function isStudentRecord(user) {
     return false;
 }
 
+function normalizeText(value) {
+    return (value || '').toString().trim().toLowerCase();
+}
+
+// Las reglas de Firestore exigen un correo de administrador verificado para
+// escribir en project_student_registry (protege los proyectos de los estudiantes).
+// Sin esta verificación previa, el batch.commit() falla con "Missing or
+// insufficient permissions" y el usuario no recibe ninguna indicación útil.
+async function ensureVerifiedAdminForProjectRegistry() {
+    const user = window.auth && window.auth.currentUser;
+    if (!user) {
+        alert('Tu sesión expiró. Vuelve a iniciar sesión para continuar.');
+        return false;
+    }
+    try {
+        await user.reload();
+    } catch (error) {
+        console.error('Error al validar la sesión del administrador:', error);
+    }
+    if (window.auth.currentUser !== user) {
+        alert('La sesión cambió. Vuelve a iniciar sesión.');
+        return false;
+    }
+    if (!user.emailVerified) {
+        if (confirm('Tu cuenta de administrador necesita verificar su correo para gestionar el proyecto del estudiante. ¿Deseas enviar el enlace de verificación ahora?')) {
+            try {
+                await user.sendEmailVerification();
+                alert('Enviamos el enlace de verificación a tu correo. Confírmalo e inténtalo de nuevo.');
+            } catch (error) {
+                console.error('Error enviando verificación de correo:', error);
+                alert('No se pudo enviar el enlace de verificación. Inténtalo nuevamente.');
+            }
+        }
+        return false;
+    }
+    try {
+        await user.getIdToken(true);
+    } catch (error) {
+        console.error('Error actualizando el token de sesión:', error);
+    }
+    return true;
+}
+
+function projectRegistryData(userId, email, programa) {
+    if (typeof email !== 'string' || !email.trim() || email.includes('/')) {
+        throw new Error('El estudiante necesita un correo válido para proteger su proyecto.');
+    }
+    if (typeof programa !== 'string') throw new Error('El programa del estudiante no es válido.');
+    return {
+        ref: doc(db, 'project_student_registry', email.trim().toLowerCase()),
+        data: {
+            studentId: userId,
+            program: programa.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase(),
+            programOriginal: programa
+        }
+    };
+}
+
+function getUserTimestamp(user) {
+    const candidates = [
+        user?.updatedAt,
+        user?.approvedAt,
+        user?.registeredDate,
+        user?.createdAt,
+        user?.fechaRegistro
+    ];
+
+    for (const value of candidates) {
+        if (!value) continue;
+        const time = new Date(value).getTime();
+        if (Number.isFinite(time) && time > 0) return time;
+    }
+
+    return 0;
+}
+
+function buildCanonicalUserKey(user) {
+    const email = normalizeText(user?.email);
+    if (email) return `email:${email}`;
+
+    const cedula = normalizeText(user?.cedula);
+    if (cedula) return `cedula:${cedula}`;
+
+    const uid = normalizeText(user?.firebaseUID || user?.uid || user?.userId);
+    if (uid) return `uid:${uid}`;
+
+    const id = normalizeText(user?.id);
+    if (id) return `doc:${id}`;
+
+    return `tmp:${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function dedupeUsersByIdentity(users = []) {
+    const uniqueMap = new Map();
+
+    users.forEach(user => {
+        const key = buildCanonicalUserKey(user);
+        const existing = uniqueMap.get(key);
+
+        if (!existing) {
+            uniqueMap.set(key, user);
+            return;
+        }
+
+        const currentScore = getUserTimestamp(user);
+        const existingScore = getUserTimestamp(existing);
+        if (currentScore >= existingScore) {
+            uniqueMap.set(key, user);
+        }
+    });
+
+    return Array.from(uniqueMap.values());
+}
+
 window.esEstudiante = isStudentRecord;
 window.isStudentRecord = isStudentRecord;
 
@@ -68,6 +182,12 @@ async function loadUsuariosPendientes() {
             id: doc.id,
             ...doc.data()
         }));
+
+        const pendingCountBefore = allPendingUsers.length;
+        allPendingUsers = dedupeUsersByIdentity(allPendingUsers);
+        if (pendingCountBefore !== allPendingUsers.length) {
+            console.log(`🧹 Pendientes deduplicados en memoria: ${pendingCountBefore} -> ${allPendingUsers.length}`);
+        }
         
         // Verificar y limpiar duplicados (usuarios que ya están aprobados)
         if (allPendingUsers.length > 0) {
@@ -97,6 +217,7 @@ async function loadUsuariosPendientes() {
                     id: doc.id,
                     ...doc.data()
                 }));
+                allPendingUsers = dedupeUsersByIdentity(allPendingUsers);
             }
         }
         
@@ -125,16 +246,11 @@ async function loadUsuariosAprobados() {
             .map(doc => normalizeStudentRole({ id: doc.id, ...doc.data() }))
             .filter(isStudentRecord);
 
-        // Filtrar duplicados basados en email
-        const uniqueUsers = {};
-        users.forEach(user => {
-            const email = user.email;
-            if (!uniqueUsers[email] || new Date(user.approvedAt || 0) > new Date(uniqueUsers[email].approvedAt || 0)) {
-                uniqueUsers[email] = user;
-            }
-        });
-
-        allApprovedUsers = Object.values(uniqueUsers);
+        const approvedCountBefore = users.length;
+        allApprovedUsers = dedupeUsersByIdentity(users);
+        if (approvedCountBefore !== allApprovedUsers.length) {
+            console.log(`🧹 Aprobados deduplicados: ${approvedCountBefore} -> ${allApprovedUsers.length}`);
+        }
         
         // Exponer globalmente para que otros módulos (como cobros.js) puedan acceder
         window.allApprovedUsers = allApprovedUsers;
@@ -354,6 +470,15 @@ async function aprobarUsuario(id) {
                         </div>
 
                         <div style="margin-bottom: 1.5rem;">
+                            <label for="userRole" style="display: block; font-weight: 600; color: #374151; margin-bottom: 0.5rem;"><i class="fas fa-user-tag"></i> Tipo de Cuenta</label>
+                            <select id="userRole" required style="width: 100%; padding: 0.75rem 1rem; border: 2px solid #e5e7eb; border-radius: 10px; font-size: 1rem;">
+                                <option value="student">Estudiante</option>
+                                <option value="teacher">Docente</option>
+                            </select>
+                            <small style="color: #6b7280; font-size: 0.9rem; margin-top: 0.5rem; display: block;">Solo el administrador puede crear docentes.</small>
+                        </div>
+
+                        <div style="margin-bottom: 1.5rem;">
                             <label for="estadoPagos" style="display: block; font-weight: 600; color: #374151; margin-bottom: 0.5rem;"><i class="fas fa-money-bill-wave"></i> Estado de Pagos</label>
                             <select id="estadoPagos" required style="width: 100%; padding: 0.75rem 1rem; border: 2px solid #e5e7eb; border-radius: 10px; font-size: 1rem;">
                                 <option value="pagos_al_dia">Pagos al día</option>
@@ -386,10 +511,11 @@ async function aprobarUsuario(id) {
 async function confirmarAprobacion(id) {
     const sede = document.getElementById('userSede').value;
     const horario = document.getElementById('userHorario').value;
+    const userRole = (document.getElementById('userRole')?.value || 'student').toLowerCase();
     const estadoPagos = document.getElementById('estadoPagos').value;
 
-    if (!sede || !horario || !estadoPagos) {
-        alert('Por favor completa todos los campos (sede, horario y estado de pagos)');
+    if (!sede || !horario || !estadoPagos || !['student', 'teacher'].includes(userRole)) {
+        alert('Por favor completa todos los campos correctamente.');
         return;
     }
 
@@ -428,14 +554,15 @@ async function confirmarAprobacion(id) {
         const approvedUserData = {
             firebaseUID: data.firebaseUID || id,
             name: data.name,
-            email: data.email,
+            email: data.email.trim().toLowerCase(),
             cedula: data.cedula,
             telefono: data.telefono,
             programa: data.programa,
             sede: sede,
             horario: horario,
             estadoPagos: estadoPagos,
-            role: 'student',
+            role: userRole,
+            rol: userRole,
             status: 'active',  // Status activo al aprobar
             authMethod: data.authMethod || 'firebase',  // Mantener método de autenticación
             registeredDate: data.registeredDate,
@@ -449,9 +576,20 @@ async function confirmarAprobacion(id) {
             approvedUserData.password = data.password;
         }
 
+        if (userRole === 'student' || userRole === 'estudiante') {
+            const verified = await ensureVerifiedAdminForProjectRegistry();
+            if (!verified) return;
+        }
+
         // Guardar en users con el MISMO ID (firebaseUID) usando setDoc
         // IMPORTANTE: Usar setDoc con el ID del usuario para mantener consistencia con Firebase Auth
-        await setDoc(doc(db, 'users', id), approvedUserData);
+        const approvalBatch = db.batch();
+        approvalBatch.set(doc(db, 'users', id), approvedUserData);
+        if (userRole === 'student' || userRole === 'estudiante') {
+            const registry = projectRegistryData(id, approvedUserData.email, approvedUserData.programa || '');
+            approvalBatch.set(registry.ref, registry.data);
+        }
+        await approvalBatch.commit();
 
         // Eliminar de pendingStudents
         await deleteDoc(doc(db, 'pendingStudents', id));
@@ -460,7 +598,9 @@ async function confirmarAprobacion(id) {
         document.getElementById('approvalModal').remove();
         await loadUsuariosPendientes();
         await loadUsuariosAprobados();
-        alert('✅ Usuario aprobado exitosamente');
+        alert(userRole === 'teacher'
+            ? '✅ Docente creado exitosamente'
+            : '✅ Usuario aprobado exitosamente');
 
     } catch (error) {
         console.error('Error confirming approval:', error);
@@ -668,13 +808,21 @@ async function guardarEdicionUsuarioAprobado(userId) {
     const estadoPagos = document.getElementById('editUserAprobadoEstadoPagos').value;
     
     try {
-        await updateDoc(doc(db, 'users', userId), {
+        const user = allApprovedUsers.find(entry => entry.id === userId);
+        if (!user) throw new Error('No se encontró el estudiante.');
+        const registry = projectRegistryData(userId, user.email, programa);
+        const verified = await ensureVerifiedAdminForProjectRegistry();
+        if (!verified) return;
+        const batch = db.batch();
+        batch.update(doc(db, 'users', userId), {
             programa: programa,
             sede: sede,
             horario: horario,
             estadoPagos: estadoPagos,
             updatedAt: new Date().toISOString()
         });
+        batch.set(registry.ref, registry.data);
+        await batch.commit();
         
         // Actualizar también en la cache local
         const idx = allApprovedUsers.findIndex(u => u.id === userId);
@@ -692,6 +840,31 @@ async function guardarEdicionUsuarioAprobado(userId) {
     } catch (error) {
         console.error('Error:', error);
         alert('Error al guardar: ' + error.message);
+    }
+}
+
+async function convertirUsuarioADocente(userId) {
+    const user = allApprovedUsers.find(u => u.id === userId);
+    if (!user) {
+        alert('Usuario no encontrado');
+        return;
+    }
+
+    if (!confirm(`¿Convertir a ${user.name || user.email} en DOCENTE?`)) return;
+
+    try {
+        await updateDoc(doc(db, 'users', userId), {
+            role: 'teacher',
+            rol: 'teacher',
+            status: 'active',
+            updatedAt: new Date().toISOString()
+        });
+
+        alert('✅ Usuario convertido a docente');
+        await loadUsuariosAprobados();
+    } catch (error) {
+        console.error('Error al convertir a docente:', error);
+        alert('Error al convertir a docente: ' + error.message);
     }
 }
 
@@ -1067,6 +1240,9 @@ function renderApprovedUsers() {
                                 <button onclick="editarUsuarioAprobado('${user.id}')" style="flex: 1; padding: 0.5rem; background: #3b82f6; color: white; border: none; border-radius: 8px; cursor: pointer; font-size: 0.8rem;">
                                     <i class="fas fa-edit"></i> Editar
                                 </button>
+                                <button onclick="convertirUsuarioADocente('${user.id}')" style="flex: 1; padding: 0.5rem; background: #0f766e; color: white; border: none; border-radius: 8px; cursor: pointer; font-size: 0.8rem;">
+                                    <i class="fas fa-chalkboard-teacher"></i> Hacer Docente
+                                </button>
                                 <button onclick="verHistorialPagos('${user.id}')" style="flex: 1; padding: 0.5rem; background: ${estadoPago ? '#f59e0b' : '#10b981'}; color: white; border: none; border-radius: 8px; cursor: pointer; font-size: 0.8rem;">
                                     <i class="fas fa-history"></i> Pagos
                                 </button>
@@ -1122,6 +1298,7 @@ window.editarUsuarioPendiente = editarUsuarioPendiente;
 window.guardarEdicionUsuarioPendiente = guardarEdicionUsuarioPendiente;
 window.editarUsuarioAprobado = editarUsuarioAprobado;
 window.guardarEdicionUsuarioAprobado = guardarEdicionUsuarioAprobado;
+window.convertirUsuarioADocente = convertirUsuarioADocente;
 window.verHistorialPagos = verHistorialPagos;
 window.eliminarUsuario = eliminarUsuario;
 window.cambiarEstadoEstudiante = cambiarEstadoEstudiante;
@@ -1154,6 +1331,7 @@ const usuariosModule = {
     guardarEdicionUsuarioPendiente,
     editarUsuarioAprobado,
     guardarEdicionUsuarioAprobado,
+    convertirUsuarioADocente,
     verHistorialPagos,
     eliminarUsuario,
     cambiarEstadoEstudiante,
@@ -1174,6 +1352,7 @@ const usuariosModule = {
         window.guardarEdicionUsuarioPendiente = guardarEdicionUsuarioPendiente;
         window.editarUsuarioAprobado = editarUsuarioAprobado;
         window.guardarEdicionUsuarioAprobado = guardarEdicionUsuarioAprobado;
+        window.convertirUsuarioADocente = convertirUsuarioADocente;
         window.verHistorialPagos = verHistorialPagos;
         window.eliminarUsuario = eliminarUsuario;
         window.cambiarEstadoEstudiante = cambiarEstadoEstudiante;

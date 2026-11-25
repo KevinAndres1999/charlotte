@@ -1,9 +1,10 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-app.js';
 import { getFirestore, collection, query, where, orderBy, limit, getDocs, doc, getDoc, updateDoc, addDoc, setDoc, deleteDoc, onSnapshot, runTransaction } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-firestore.js';
-import { getAuth } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-auth.js';
+import { getAuth, onAuthStateChanged, reload, sendEmailVerification } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-auth.js';
 import { init as initForos } from './modules/foros-module.js';
-import { init as initProyecto } from './modules/proyecto-module.js';
+import { init as initProyecto } from './modules/estudio-proyecto.js';
 import { init as initCalculadora } from './modules/calculadora-module.js';
+import { renderizarCrucigrama, activarCrucigrama } from './modules/crucigrama.js';
 
 function normalizeVisibilityValue(value) {
     return (value || '')
@@ -54,7 +55,7 @@ try {
     
     // === Inicializar módulos ===
     initForos(db);
-    initProyecto(db);
+    initProyecto(db, auth, onAuthStateChanged, reload, sendEmailVerification);
     initCalculadora('calculadora-container');
 
     
@@ -2983,6 +2984,11 @@ async function loadClasesByModulo(selectedModulo) {
         updateClasesStats();
         renderClases();
 
+        // Cargar también clases interactivas para este módulo
+        if (typeof loadClasesInteractivas === 'function') {
+            await loadClasesInteractivas(selectedModulo);
+        }
+
     } catch (error) {
         console.error('Error al cargar clases:', error);
         container.innerHTML = '<div class="empty-state"><i class="fas fa-exclamation-triangle"></i><h3>Error al cargar clases</h3><p>Intenta recargar la página</p></div>';
@@ -3872,6 +3878,15 @@ async function loadEvaluaciones() {
                         if (ultimaRespuesta.respuestas && evaluacion.preguntas) {
                             evaluacion.calificacionRecalculada = recalcularCalificacion(ultimaRespuesta.respuestas, evaluacion.preguntas);
                         }
+                        // Fallback: usar calificación guardada en Firestore si no se pudo recalcular automáticamente
+                        if (evaluacion.calificacionRecalculada === null || evaluacion.calificacionRecalculada === undefined) {
+                            evaluacion.calificacionRecalculada =
+                                ultimaRespuesta.calificacionRecalculada !== null && ultimaRespuesta.calificacionRecalculada !== undefined
+                                    ? ultimaRespuesta.calificacionRecalculada
+                                    : (ultimaRespuesta.calificacion !== null && ultimaRespuesta.calificacion !== undefined
+                                        ? ultimaRespuesta.calificacion
+                                        : null);
+                        }
                     } else {
                         evaluacion.isCompleted = false;
                         evaluacion.respuestas = null;
@@ -4505,6 +4520,7 @@ function showToast(message, type = 'info') {
 // Estado de la actividad interactiva actual
 let actividadInteractivaActual = null;
 let respuestasInteractivas = {}; // { preguntaIdx: respuestaDelEstudiante }
+let crucigramasInteractivas = {};
 
 async function loadActividadInteractivaDetail(id) {
     try {
@@ -4518,6 +4534,7 @@ async function loadActividadInteractivaDetail(id) {
         const actividad = { id: docSnap.id, ...docSnap.data() };
         actividadInteractivaActual = actividad;
         respuestasInteractivas = {};
+        crucigramasInteractivas = {};
 
         document.getElementById('modalTitle').textContent = actividad.titulo;
 
@@ -4718,6 +4735,12 @@ function initPreguntaInteractiva(p, i) {
     if (p.tipo === 'ordenar') {
         window[`_ordenState_${i}`] = { orden: [], items: p.items };
     }
+    if (p.tipo === 'crucigrama') {
+        const contenedor = document.querySelector(`#preg-${i} .cw`);
+        activarCrucigrama(contenedor, crucigramasInteractivas[i], respuestasInteractivas[i], respuesta => {
+            respuestasInteractivas[i] = respuesta;
+        });
+    }
     if (p.tipo === 'clasificar') {
         window[`_clasifState_${i}`] = {};
     }
@@ -4776,115 +4799,85 @@ function actualizarCompletarRespuesta(pregIdx) {
 }
 
 // ---- Relacionar ----
+const coloresRelacionar = [
+    ['#dc2626', '#fef2f2'], ['#2563eb', '#eff6ff'], ['#15803d', '#f0fdf4'],
+    ['#c2410c', '#fff7ed'], ['#7e22ce', '#faf5ff'], ['#0e7490', '#ecfeff'],
+    ['#be185d', '#fdf2f8'], ['#4d7c0f', '#f7fee7']
+];
+
+function pintarRelacionarItem(elemento, indice) {
+    let marcador = elemento.querySelector('.relacionar-marcador');
+    if (indice === null || indice === undefined) {
+        elemento.style.background = '';
+        elemento.style.borderColor = '';
+        elemento.style.color = '';
+        if (marcador) marcador.remove();
+        return;
+    }
+    const [color, fondo] = coloresRelacionar[indice % coloresRelacionar.length];
+    elemento.style.background = fondo;
+    elemento.style.borderColor = color;
+    elemento.style.color = color;
+    if (!marcador) {
+        marcador = document.createElement('span');
+        marcador.className = 'relacionar-marcador';
+        marcador.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:1.5rem;height:1.5rem;margin-right:0.5rem;border-radius:50%;color:white;font-size:0.8rem;font-weight:700;';
+        elemento.prepend(marcador);
+    }
+    marcador.style.background = color;
+    marcador.textContent = String(indice + 1);
+}
+
+function actualizarColoresRelacionar(pregIdx, state) {
+    document.querySelectorAll(`#relacionar-${pregIdx} .izq`).forEach(elemento => {
+        const indice = Number(elemento.dataset.idx);
+        const activo = state.selIzq === indice || Object.prototype.hasOwnProperty.call(state.conexiones, indice);
+        pintarRelacionarItem(elemento, activo ? state.colores[indice] : null);
+    });
+    document.querySelectorAll(`#relacionar-${pregIdx} .der`).forEach(elemento => {
+        const original = Number(elemento.dataset.original);
+        const entrada = Object.entries(state.conexiones).find(([, valor]) => valor === original);
+        pintarRelacionarItem(elemento, entrada ? state.colores[entrada[0]] : null);
+    });
+}
+
 function seleccionarRelacionarIzq(pregIdx, idx, el) {
     const state = window[`_relState_${pregIdx}`];
     if (!state) return;
-    document.querySelectorAll(`#relacionar-${pregIdx} .izq`).forEach(e => e.classList.remove('selected'));
+    state.colores = state.colores || {};
+    if (state.selIzq !== null && state.selIzq !== undefined && !Object.prototype.hasOwnProperty.call(state.conexiones, state.selIzq)) {
+        delete state.colores[state.selIzq];
+    }
+    if (state.colores[idx] === undefined) {
+        let color = 0;
+        while (Object.values(state.colores).includes(color)) color++;
+        state.colores[idx] = color;
+    }
     state.selIzq = idx;
-    el.classList.add('selected');
+    actualizarColoresRelacionar(pregIdx, state);
 }
 
 function seleccionarRelacionarDer(pregIdx, j, el) {
     const state = window[`_relState_${pregIdx}`];
     if (!state || state.selIzq === null) return;
     const originalIdx = parseInt(el.dataset.original);
-    state.conexiones[state.selIzq] = originalIdx;
-    // Limpiar visual: quitar connected de todas der para esta izq
-    document.querySelectorAll(`#relacionar-${pregIdx} .der`).forEach(e => {
-        if (parseInt(e.dataset.original) === originalIdx) {
-            // Desconectar previas por este derecho
-            for (const k in state.conexiones) {
-                if (state.conexiones[k] === originalIdx && parseInt(k) !== state.selIzq) {
-                    delete state.conexiones[k];
-                    document.getElementById(`rel-izq-${pregIdx}-${k}`)?.classList.remove('connected');
-                }
-            }
+    Object.keys(state.conexiones).forEach(indice => {
+        if (state.conexiones[indice] === originalIdx && Number(indice) !== state.selIzq) {
+            delete state.conexiones[indice];
+            delete state.colores[indice];
         }
     });
-    // Actualizar visual
-    document.querySelectorAll(`#relacionar-${pregIdx} .izq`).forEach(e => {
-        const idx2 = parseInt(e.id.split('-')[3]);
-        if (state.conexiones[idx2] !== undefined) e.classList.add('connected');
-        else e.classList.remove('connected');
-    });
-    document.querySelectorAll(`#relacionar-${pregIdx} .der`).forEach(e => {
-        const orig = parseInt(e.dataset.original);
-        if (Object.values(state.conexiones).includes(orig)) e.classList.add('connected');
-        else e.classList.remove('connected');
-    });
-    // Mark the selected izq as connected
-    el.classList.add('connected');
-    document.getElementById(`rel-izq-${pregIdx}-${state.selIzq}`)?.classList.add('connected');
+    state.conexiones[state.selIzq] = originalIdx;
     state.selIzq = null;
-    document.querySelectorAll(`#relacionar-${pregIdx} .izq`).forEach(e => e.classList.remove('selected'));
+    actualizarColoresRelacionar(pregIdx, state);
     respuestasInteractivas[pregIdx] = { ...state.conexiones };
 }
 
 // ---- Crucigrama ----
 function renderCrucigramaHTML(p, i) {
-    const palabras = p.palabras || [];
-    // Construir grilla
-    let maxFila = 0, maxCol = 0;
-    palabras.forEach(pw => {
-        const word = pw.palabra.toUpperCase().replace(/\s/g, '');
-        if (pw.orientacion === 'horizontal') {
-            maxFila = Math.max(maxFila, (pw.fila || 0));
-            maxCol = Math.max(maxCol, (pw.columna || 0) + word.length - 1);
-        } else {
-            maxFila = Math.max(maxFila, (pw.fila || 0) + word.length - 1);
-            maxCol = Math.max(maxCol, (pw.columna || 0));
-        }
-    });
-    maxFila = Math.min(maxFila, 14);
-    maxCol = Math.min(maxCol, 14);
-
-    const grid = Array.from({ length: maxFila + 1 }, () => Array(maxCol + 1).fill(null));
-    palabras.forEach((pw, wi) => {
-        const word = pw.palabra.toUpperCase().replace(/\s/g, '');
-        for (let c = 0; c < word.length; c++) {
-            const fila = pw.orientacion === 'horizontal' ? (pw.fila || 0) : (pw.fila || 0) + c;
-            const col  = pw.orientacion === 'horizontal' ? (pw.columna || 0) + c : (pw.columna || 0);
-            if (fila <= maxFila && col <= maxCol) {
-                grid[fila][col] = { letra: word[c], wordIdx: wi, posEnPalabra: c };
-            }
-        }
-    });
-
-    let html = `<div class="crucigrama-wrapper">
-        <div class="crucigrama-grid" id="crucigrama-${i}">`;
-    for (let f = 0; f <= maxFila; f++) {
-        for (let c = 0; c <= maxCol; c++) {
-            const cell = grid[f][c];
-            if (cell) {
-                html += `<input type="text" maxlength="1" class="crucigrama-cell" id="cc-${i}-${f}-${c}"
-                    data-correcta="${cell.letra}" data-fila="${f}" data-col="${c}"
-                    oninput="this.value=this.value.toUpperCase(); actualizarCrucigrama(${i})"
-                    style="grid-column:${c+1}; grid-row:${f+1};">`;
-            } else {
-                html += `<div class="crucigrama-vacio" style="grid-column:${c+1}; grid-row:${f+1};"></div>`;
-            }
-        }
-    }
-    html += `</div>
-        <div class="crucigrama-pistas">
-            <div class="pistas-h"><strong><i class="fas fa-arrow-right"></i> Horizontal</strong>
-                ${palabras.filter(pw=>pw.orientacion==='horizontal').map((pw,j)=>`<div><span class="pista-num">${j+1}.</span> ${pw.pista}</div>`).join('')}
-            </div>
-            <div class="pistas-v"><strong><i class="fas fa-arrow-down"></i> Vertical</strong>
-                ${palabras.filter(pw=>pw.orientacion!=='horizontal').map((pw,j)=>`<div><span class="pista-num">${j+1}.</span> ${pw.pista}</div>`).join('')}
-            </div>
-        </div>
-    </div>`;
-    return html;
-}
-
-function actualizarCrucigrama(pregIdx) {
-    const cells = document.querySelectorAll(`#crucigrama-${pregIdx} .crucigrama-cell`);
-    const respuesta = {};
-    cells.forEach(cell => {
-        respuesta[`${cell.dataset.fila}-${cell.dataset.col}`] = { valor: cell.value, correcta: cell.dataset.correcta };
-    });
-    respuestasInteractivas[pregIdx] = respuesta;
+    const resultado = renderizarCrucigrama(p, `actividad-${i}`);
+    crucigramasInteractivas[i] = resultado.diseno;
+    return resultado.html;
 }
 
 // ---- Clasificar ----
@@ -5089,10 +5082,22 @@ function actualizarEscrituraLibre(pregIdx, textareaEl) {
 // =================== CALIFICACIÓN ===================
 
 async function calificarActividadInteractiva(actividadId) {
+    const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
+    if (!currentUser) return;
     const actividad = actividadInteractivaActual;
     if (!actividad) return;
 
     const preguntas = actividad.preguntas || [];
+    if (preguntas.some((pregunta, indice) => pregunta.tipo === 'crucigrama' && !crucigramasInteractivas[indice])) {
+        alert('No se puede enviar la actividad porque hay un crucigrama que necesita revisión del docente.');
+        return;
+    }
+    const tiposCalificables = new Set(['quiz', 'verdadero_falso', 'ordenar', 'completar', 'relacionar', 'crucigrama', 'clasificar', 'sopa_letras', 'escritura_libre', 'open']);
+    if (preguntas.some(pregunta => !tiposCalificables.has(pregunta.tipo))) {
+        console.error('La actividad contiene un tipo de pregunta que no se puede calificar.');
+        alert('No se puede calificar la actividad porque contiene una pregunta que necesita revisión del docente.');
+        return;
+    }
     let totalPuntos = 0;
     let obtenidos = 0;
     const detalles = [];
@@ -5101,19 +5106,21 @@ async function calificarActividadInteractiva(actividadId) {
         const p = preguntas[i];
         const resp = respuestasInteractivas[i];
         let correcto = false;
-        let puntosPreg = 1;
+        let puntosPreg = 0;
         let feedbackTexto = '';
 
         switch(p.tipo) {
             case 'quiz':
                 if (resp === undefined) { feedbackTexto = 'Sin respuesta'; break; }
                 correcto = resp === p.respuestaCorrecta;
+                puntosPreg = correcto ? 1 : 0;
                 feedbackTexto = correcto ? '¡Correcto!' : `Incorrecto. La respuesta correcta es: ${p.opciones[p.respuestaCorrecta]}`;
                 break;
 
             case 'verdadero_falso':
                 if (resp === undefined) { feedbackTexto = 'Sin respuesta'; break; }
                 correcto = resp === p.respuestaCorrecta;
+                puntosPreg = correcto ? 1 : 0;
                 feedbackTexto = correcto ? '¡Correcto!' : `Incorrecto. La respuesta correcta es: ${p.respuestaCorrecta ? 'Verdadero' : 'Falso'}`;
                 break;
 
@@ -5121,6 +5128,7 @@ async function calificarActividadInteractiva(actividadId) {
                 if (!resp || !Array.isArray(resp)) { feedbackTexto = 'Sin respuesta'; break; }
                 const correcto2 = p.ordenCorrecto || p.items.map((_, idx) => idx);
                 correcto = resp.length === correcto2.length && resp.every((v, idx) => v === correcto2[idx]);
+                puntosPreg = correcto ? 1 : 0;
                 feedbackTexto = correcto ? '¡Correcto!' : `El orden correcto era: ${correcto2.map(idx => p.items[idx]).join(' → ')}`;
                 break;
             }
@@ -5128,8 +5136,8 @@ async function calificarActividadInteractiva(actividadId) {
             case 'completar': {
                 if (!resp || !Array.isArray(resp)) { feedbackTexto = 'Sin respuesta'; break; }
                 const correctas = p.respuestas || [];
-                const aciertos = resp.filter((r, idx) => r.toLowerCase().trim() === (correctas[idx] || '').toLowerCase().trim()).length;
-                correcto = aciertos === correctas.length;
+                const aciertos = correctas.filter((respuesta, idx) => respuesta.trim() && (resp[idx] || '').toLowerCase().trim() === respuesta.toLowerCase().trim()).length;
+                correcto = correctas.length > 0 && aciertos === correctas.length;
                 puntosPreg = correctas.length > 0 ? aciertos / correctas.length : 0;
                 feedbackTexto = correcto ? '¡Perfecto!' : `Aciertos: ${aciertos}/${correctas.length}. Respuestas correctas: ${correctas.join(', ')}`;
                 break;
@@ -5149,7 +5157,7 @@ async function calificarActividadInteractiva(actividadId) {
             }
 
             case 'crucigrama': {
-                if (!resp) { feedbackTexto = 'Sin respuesta'; break; }
+                if (!resp) { puntosPreg = 0; feedbackTexto = 'Sin respuesta'; break; }
                 const cells = Object.values(resp);
                 const total2 = cells.length;
                 const correctas2 = cells.filter(c => c.valor === c.correcta).length;
@@ -5174,7 +5182,7 @@ async function calificarActividadInteractiva(actividadId) {
                 const encontradas = state?.encontradas?.size || 0;
                 const totalPal = state?.palabras?.length || 1;
                 correcto = encontradas === totalPal;
-                puntosPreg = encontradas / totalPal;
+                puntosPreg = correcto ? 1 : 0;
                 feedbackTexto = correcto ? '¡Encontraste todas!' : `Palabras encontradas: ${encontradas}/${totalPal}`;
                 break;
             }
@@ -5186,12 +5194,25 @@ async function calificarActividadInteractiva(actividadId) {
                 feedbackTexto = `Evaluación IA: ${Math.round(puntosPreg * 100)}%`;
                 break;
             }
+
+            case 'open': {
+                if (!resp || !resp.trim()) {
+                    correcto = false;
+                    puntosPreg = 0;
+                    feedbackTexto = 'Sin respuesta';
+                } else {
+                    correcto = true;
+                    puntosPreg = 1;
+                    feedbackTexto = '¡Correcto!';
+                }
+                break;
+            }
         }
 
         totalPuntos += 1; // Cada pregunta vale 1 punto base
         obtenidos += typeof puntosPreg === 'number' ? Math.min(puntosPreg, 1) : (correcto ? 1 : 0);
 
-        detalles.push({ correcto, puntos: puntosPreg, feedback: feedbackTexto, explicacion: p.explicacion });
+        detalles.push({ correcto, puntos: puntosPreg, feedback: feedbackTexto, explicacion: p.explicacion || '' });
 
         // Mostrar feedback visual en la pregunta
         const feedbackEl = document.getElementById(`feedback-${i}`);
@@ -5209,31 +5230,30 @@ async function calificarActividadInteractiva(actividadId) {
     const puntaje = totalPuntos > 0 ? Math.round((obtenidos / totalPuntos) * 100) : 0;
     const aprobado = puntaje >= (actividad.puntuacionMinima || 70);
 
-    // Guardar resultado localmente
-    const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
-    const clave = `actividad-interactiva-resultado-${actividadId}-${currentUser?.email}`;
-    const resultado = { puntaje, aprobado, fecha: new Date().toISOString(), detalles };
-    localStorage.setItem(clave, JSON.stringify(resultado));
-
-    // Guardar en Firestore para que el admin lo vea
-    if (currentUser) {
-        try {
-            await setDoc(doc(db, 'entregas_interactivas', `${actividadId}-${currentUser.email}`), {
-                actividadId,
-                estudianteId: currentUser.email,
-                nombre: currentUser.name || '',
-                programa: currentUser.programa || '',
-                puntaje,
-                aprobado,
-                fecha: new Date().toISOString(),
-                detalles
-            });
-        } catch(e) {
-            console.warn('No se pudo guardar resultado en Firestore:', e);
-        }
+    try {
+        await setDoc(doc(db, 'entregas_interactivas', `${actividadId}-${currentUser.email}`), {
+            actividadId,
+            estudianteId: currentUser.email,
+            nombre: currentUser.name || '',
+            programa: currentUser.programa || '',
+            puntaje,
+            aprobado,
+            fecha: new Date().toISOString(),
+            detalles
+        });
+    } catch(e) {
+        console.error('No se pudo guardar resultado en Firestore:', e);
+        alert('No se pudo guardar la calificación. Revisa tu conexión e intenta enviar nuevamente.');
+        return;
     }
 
-    // Mostrar resultado en el modal
+    const resultado = {
+        puntaje,
+        aprobado,
+        fecha: new Date().toISOString(),
+        detalles
+    };
+
     mostrarResultadoInteractivo(actividad, resultado);
 
     // Actualizar contadores después de completar actividad interactiva
@@ -7566,7 +7586,6 @@ window.clickOrdenarItem = clickOrdenarItem;
 window.actualizarCompletarRespuesta = actualizarCompletarRespuesta;
 window.seleccionarRelacionarIzq = seleccionarRelacionarIzq;
 window.seleccionarRelacionarDer = seleccionarRelacionarDer;
-window.actualizarCrucigrama = actualizarCrucigrama;
 window.dragStartClasificar = dragStartClasificar;
 window.dropClasificar = dropClasificar;
 window.clickClasificarChip = clickClasificarChip;
@@ -7574,6 +7593,65 @@ window.clickSopaCell = clickSopaCell;
 window.actualizarEscrituraLibre = actualizarEscrituraLibre;
 
 // =================== FUNCIONES CALIFICACIONES ===================
+
+function normalizeModuloKey(rawModulo) {
+    if (rawModulo === null || rawModulo === undefined) return null;
+    if (typeof rawModulo === 'number' && Number.isFinite(rawModulo)) {
+        const n = Math.trunc(rawModulo);
+        if (n >= 1 && n <= 4) return `modulo${n}`;
+    }
+    const text = rawModulo.toString().trim().toLowerCase();
+    if (!text) return null;
+    const direct = text.match(/^modulo\s*([1-4])$/);
+    if (direct) return `modulo${direct[1]}`;
+    const withAccent = text.match(/m[óo]dulo\s*[-_:]?\s*([1-4])/);
+    if (withAccent) return `modulo${withAccent[1]}`;
+    const compact = text.match(/^m\s*[-_:]?\s*([1-4])$/);
+    if (compact) return `modulo${compact[1]}`;
+    const digitOnly = text.match(/^([1-4])$/);
+    if (digitOnly) return `modulo${digitOnly[1]}`;
+    return null;
+}
+
+function resolveEvaluacionModuloKey(evaluacion, programa = '') {
+    const rawModulo = evaluacion?.modulo || evaluacion?.moduloId || evaluacion?.evaluacionInfo?.modulo || evaluacion?.evaluacionInfo?.moduloId;
+    const normalized = normalizeModuloKey(rawModulo);
+    if (normalized) return normalized;
+
+    const moduloRaw = (rawModulo || '').toString().toLowerCase();
+    const tituloRaw = (evaluacion?.titulo || evaluacion?.evaluacionInfo?.titulo || '').toString().toLowerCase();
+    const bag = `${moduloRaw} ${tituloRaw}`;
+
+    const prog = (programa || '').toLowerCase();
+    let moduloMap;
+    if (prog.includes('panaderia') || prog.includes('panadería')) {
+        moduloMap = {
+            modulo1: ['modulo1', 'm1', 'panaderia', 'panadería', 'panes'],
+            modulo2: ['modulo2', 'm2', 'galleteria', 'galletería', 'galletas', 'bizcocho'],
+            modulo3: ['modulo3', 'm3', 'pasteleria', 'pastelería', 'pasteles'],
+            modulo4: ['modulo4', 'm4', 'reposteria', 'repostería', 'postres']
+        };
+    } else if (prog.includes('belleza')) {
+        moduloMap = {
+            modulo1: ['modulo1', 'm1', 'diseño', 'mirada', 'ojos', 'cejas'],
+            modulo2: ['modulo2', 'm2', 'maquillaje', 'makeup'],
+            modulo3: ['modulo3', 'm3', 'estilismo', 'corte', 'peinado', 'cabello'],
+            modulo4: ['modulo4', 'm4', 'nails', 'uñas', 'designer']
+        };
+    } else {
+        moduloMap = {
+            modulo1: ['modulo1', 'm1'],
+            modulo2: ['modulo2', 'm2'],
+            modulo3: ['modulo3', 'm3'],
+            modulo4: ['modulo4', 'm4']
+        };
+    }
+
+    for (const [moduloKey, keys] of Object.entries(moduloMap)) {
+        if (keys.some(keyword => bag.includes(keyword))) return moduloKey;
+    }
+    return null;
+}
 
 // Función para actualizar las notas de evaluaciones en la sección de calificaciones
 // Calcula sobre 2 puntos: 100% = 2, 50% = 1, etc.
@@ -7588,34 +7666,6 @@ async function actualizarNotasEvaluacionesPorModulo() {
 
     const programa = (currentUser.programa || '').toLowerCase();
 
-    // Mapeo de módulos dinámico según programa
-    let moduloMap = {};
-
-    if (programa.includes('panaderia') || programa.includes('panadería')) {
-        moduloMap = {
-            'modulo1': ['panaderia', 'panadería', 'panes'],
-            'modulo2': ['galleteria', 'galletería', 'galletas', 'galleteria y bizcocheria', 'galleteriabizcocheria'],
-            'modulo3': ['pasteleria', 'pastelería', 'pasteles'],
-            'modulo4': ['reposteria', 'repostería', 'postres']
-        };
-    } else if (programa.includes('belleza')) {
-        // Para belleza, asignar evaluaciones por título específico o por defecto al módulo 3
-        moduloMap = {
-            'modulo1': ['diseño', 'mirada', 'ojos', 'cejas'],
-            'modulo2': ['maquillaje', 'makeup'],
-            'modulo3': ['estilismo', 'corte', 'peinado', 'cabello'],
-            'modulo4': ['nails', 'uñas', 'designer']
-        };
-    } else {
-        // Default
-        moduloMap = {
-            'modulo1': ['modulo1', 'módulo 1'],
-            'modulo2': ['modulo2', 'módulo 2'],
-            'modulo3': ['modulo3', 'módulo 3'],
-            'modulo4': ['modulo4', 'módulo 4']
-        };
-    }
-
     // Inicializar contadores por módulo
     const moduloNotas = {
         'modulo1': { total: 0, count: 0 },
@@ -7627,33 +7677,10 @@ async function actualizarNotasEvaluacionesPorModulo() {
     // Calcular la nota promedio de evaluaciones por módulo
     allEvaluaciones.forEach(evaluacion => {
         if (evaluacion.calificacionRecalculada !== null && evaluacion.calificacionRecalculada !== undefined) {
-            // Determinar a qué módulo pertenece esta evaluación
-            const moduloEvaluacion = (evaluacion.modulo || '').toLowerCase();
-            const tituloEvaluacion = (evaluacion.titulo || '').toLowerCase();
-            
-            let moduloAsignado = null;
-            
-            // Primero buscar por campo modulo
-            for (const [modulo, keywords] of Object.entries(moduloMap)) {
-                if (keywords.some(kw => moduloEvaluacion.includes(kw))) {
-                    moduloAsignado = modulo;
-                    break;
-                }
-            }
-            
-            // Si no se encontró, buscar por título
+            const moduloAsignado = resolveEvaluacionModuloKey(evaluacion, programa);
             if (!moduloAsignado) {
-                for (const [modulo, keywords] of Object.entries(moduloMap)) {
-                    if (keywords.some(kw => tituloEvaluacion.includes(kw))) {
-                        moduloAsignado = modulo;
-                        break;
-                    }
-                }
-            }
-            
-            // Si aún no se encontró, asignar a modulo3 (Pastelería) como default
-            if (!moduloAsignado) {
-                moduloAsignado = 'modulo3';
+                console.warn('Evaluación calificada sin módulo; no se asigna a calificaciones:', evaluacion.id || evaluacion.titulo);
+                return;
             }
             
             // Convertir calificación porcentual a escala de 2 puntos
@@ -7664,6 +7691,8 @@ async function actualizarNotasEvaluacionesPorModulo() {
         }
     });
     
+    const hayEvaluacionesCalificadas = Object.values(moduloNotas).some(datos => datos.count > 0);
+
     // Actualizar UI con las notas calculadas
     for (let i = 1; i <= 4; i++) {
         const moduloKey = `modulo${i}`;
@@ -7677,7 +7706,7 @@ async function actualizarNotasEvaluacionesPorModulo() {
         
         // Si hay evaluaciones completadas, usar la nota calculada (ahora corregida)
         // Si no hay evaluaciones, usar la nota guardada
-        const notaFinal = datos.count > 0 ? notaCalculada : notaGuardada;
+        const notaFinal = datos.count > 0 ? notaCalculada : (hayEvaluacionesCalificadas ? 0 : notaGuardada);
         
         // Si hay evaluaciones completadas, guardar/actualizar automáticamente en Firebase
         if (datos.count > 0) {
@@ -7775,8 +7804,8 @@ function actualizarScoreModulo(moduloNum) {
     const practica = parseFloat(practicaEl?.textContent || '0') || 0;
     const feria = parseFloat(feriaEl?.textContent || '0') || 0;
 
-    const total = ((practica + evaluaciones + feria) < 9 ? (practica + evaluaciones + feria + actividades) : (practica + evaluaciones + feria));
-    const maxScore = 6.0; // Máximo posible (2 puntos por cada categoría)
+    const total = practica + evaluaciones + feria + actividades;
+    const maxScore = 10.0; // actividades 1 + evaluaciones 2 + practica 6 + feria 1
     const percentage = Math.min((total / maxScore) * 100, 100);
 
     if (scoreEl) scoreEl.textContent = total.toFixed(1);
@@ -7800,11 +7829,11 @@ function actualizarScoreModulo(moduloNum) {
     // Actualizar color del valor de calificación
     if (scoreEl) {
         scoreEl.className = 'new-final-grade';
-        if (total >= 4.8) {
+        if (total >= 8.0) {
             scoreEl.classList.add('excellent');
-        } else if (total >= 3.6) {
+        } else if (total >= 6.0) {
             scoreEl.classList.add('good');
-        } else if (total >= 2.4) {
+        } else if (total >= 4.0) {
             scoreEl.classList.add('average');
         } else {
             scoreEl.classList.add('needs-improvement');
@@ -7992,12 +8021,13 @@ async function loadCalificaciones() {
     renderModulosCalificaciones();
     
     try {
-        const [modulosSnapshot, entregasSnapshot, evaluacionesSnapshot, actividadesGlobalSnapshot, entregasIASnapshot] = await Promise.all([
+        const [modulosSnapshot, entregasSnapshot, evaluacionesSnapshot, actividadesGlobalSnapshot, entregasIASnapshot, evaluacionesCatalogoSnapshot] = await Promise.all([
             getDocs(query(collection(db, 'calificaciones_modulos'), where('estudianteId', '==', currentUser.email))),
             getDocs(query(collection(db, 'entregas'), where('estudianteId', '==', currentUser.email))),
             getDocs(query(collection(db, 'resultados_evaluaciones'), where('estudianteId', '==', currentUser.email))),
             getDocs(collection(db, 'activities')),
-            getDocs(query(collection(db, 'entregas_interactivas'), where('estudianteId', '==', currentUser.email)))
+            getDocs(query(collection(db, 'entregas_interactivas'), where('estudianteId', '==', currentUser.email))),
+            getDocs(collection(db, 'evaluaciones'))
         ]);
 
         const actividadesIASnapshot = await getDocs(collection(db, 'actividades_interactivas'));
@@ -8009,6 +8039,10 @@ async function loadCalificaciones() {
         });
 
         const actividadesById = {};
+        const evaluacionesCatalogoById = new Map();
+        evaluacionesCatalogoSnapshot.forEach(doc => {
+            evaluacionesCatalogoById.set(doc.id, { id: doc.id, ...doc.data() });
+        });
         actividadesGlobalSnapshot.forEach(doc => {
             const data = doc.data();
             actividadesById[doc.id] = data;
@@ -8020,7 +8054,24 @@ async function loadCalificaciones() {
 
         const entregas = entregasSnapshot.docs.map(doc => doc.data()).filter(e => e.calificada);
         const entregasIA = entregasIASnapshot.docs.map(doc => doc.data()).filter(e => e.puntaje !== undefined && e.puntaje !== null);
-        const evaluaciones = evaluacionesSnapshot.docs.map(doc => doc.data()).filter(e => e.calificada);
+        const evaluaciones = evaluacionesSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })).filter(e => e.calificada);
+
+        const totalActividadesPorModulo = {};
+        const programaEstudiante = (currentUser.programa || '').toLowerCase();
+        Object.values(actividadesById).forEach(actividad => {
+            if (!actividad || !actividad.modulo) return;
+            let moduloKey = actividad.modulo;
+            if (typeof moduloKey === 'number') {
+                moduloKey = `modulo${moduloKey}`;
+            } else if (typeof moduloKey === 'string' && !moduloKey.startsWith('modulo')) {
+                moduloKey = `modulo${moduloKey}`;
+            }
+            if (actividad.esInteractiva) return;
+            const actividadPrograma = (actividad.programa || '').toLowerCase();
+            if (!programaEstudiante || actividadPrograma === programaEstudiante || !actividadPrograma) {
+                totalActividadesPorModulo[moduloKey] = (totalActividadesPorModulo[moduloKey] || 0) + 1;
+            }
+        });
 
         const actividadesPorModulo = {};
         const evaluacionesPorModulo = {};
@@ -8057,25 +8108,53 @@ async function loadCalificaciones() {
 
         console.log('📥 Entregas manuales calificadas encontradas:', entregas.length);
         console.log('📥 Entregas interactivas con puntaje encontradas:', entregasIA.length);
+        console.log('🧮 totalActividadesPorModulo:', totalActividadesPorModulo);
         console.log('🧮 actividadesPorModulo procesado:', actividadesPorModulo);
 
-        Object.keys(actividadesPorModulo).forEach(moduloKey => {
-            const data = actividadesPorModulo[moduloKey];
-            actividadesPorModulo[moduloKey] = data.count > 0 ? ((data.total / data.count) / 100) * 0.5 : 0;
+        Object.keys(totalActividadesPorModulo).forEach(moduloKey => {
+            const datos = actividadesPorModulo[moduloKey];
+            if (!datos || datos.count === 0) {
+                actividadesPorModulo[moduloKey] = 0;
+            } else {
+                const promedio = datos.total / datos.count;
+                actividadesPorModulo[moduloKey] = (promedio / 100) * 1;
+            }
         });
 
         console.log('🧮 actividadesPorModulo convertido a escala:', actividadesPorModulo);
 
+        const programaEval = (currentUser.programa || '').toLowerCase();
+
+        const resultadosEvaluacionPorId = new Map();
         evaluaciones.forEach(resultado => {
-            const modulo = resultado.modulo || 'modulo3';
-            let moduloKey = modulo;
-            if (typeof moduloKey === 'number') {
-                moduloKey = `modulo${moduloKey}`;
-            } else if (typeof moduloKey === 'string' && !moduloKey.startsWith('modulo')) {
-                moduloKey = `modulo${moduloKey}`;
+            const evaluacionId = resultado.evaluacionId || resultado.evaluacion_id || resultado.evaluacionInfo?.id;
+            const catalogo = evaluacionId ? evaluacionesCatalogoById.get(evaluacionId) : null;
+            const resultadoEnriquecido = {
+                ...(catalogo || {}),
+                ...(resultado.evaluacionInfo || {}),
+                ...resultado,
+                modulo: resultado.modulo || resultado.moduloId || resultado.evaluacionInfo?.modulo || resultado.evaluacionInfo?.moduloId || catalogo?.modulo || catalogo?.moduloId,
+                titulo: resultado.titulo || resultado.evaluacionInfo?.titulo || catalogo?.titulo
+            };
+            const moduloKey = resolveEvaluacionModuloKey(resultadoEnriquecido, programaEval);
+            if (!moduloKey) {
+                console.warn('Resultado de evaluación sin módulo asignable:', evaluacionId || resultado.id);
+                return;
             }
+            const key = evaluacionId || resultado.id;
+            const fechaRaw = resultado.fechaRespuesta || resultado.fechaCalificacion || resultado.fechaRegistro || resultado.fecha || resultado.createdAt;
+            const fecha = typeof fechaRaw?.toDate === 'function' ? fechaRaw.toDate().getTime() : (fechaRaw?.seconds ? Number(fechaRaw.seconds) * 1000 : new Date(fechaRaw || 0).getTime());
+            const anterior = resultadosEvaluacionPorId.get(key);
+            if (anterior && Number.isFinite(fecha) && fecha < anterior.fecha) return;
+            const rawScore = resultado.calificacionRecalculada ?? resultado.calificacion ?? resultado.notaFinal ?? resultado.nota ?? 0;
+            resultadosEvaluacionPorId.set(key, { moduloKey, rawScore, fecha: Number.isFinite(fecha) ? fecha : 0 });
+        });
+
+        resultadosEvaluacionPorId.forEach(resultado => {
+            const { moduloKey, rawScore } = resultado;
             if (!evaluacionesPorModulo[moduloKey]) evaluacionesPorModulo[moduloKey] = { total: 0, count: 0 };
-            const notaEscala2 = ((resultado.calificacionRecalculada || resultado.calificacion || 0) / 100) * 2;
+            const rawNota = Number(rawScore) || 0;
+            const notaEscala2 = rawNota <= 2 ? rawNota : (rawNota / 100) * 2;
             evaluacionesPorModulo[moduloKey].total += notaEscala2;
             evaluacionesPorModulo[moduloKey].count++;
         });
@@ -8084,10 +8163,16 @@ async function loadCalificaciones() {
             const data = evaluacionesPorModulo[moduloKey];
             evaluacionesPorModulo[moduloKey] = data.count > 0 ? data.total / data.count : 0;
         });
+        if (Object.keys(evaluacionesPorModulo).length > 0) {
+            for (let modulo = 1; modulo <= 4; modulo++) {
+                const moduloKey = `modulo${modulo}`;
+                if (evaluacionesPorModulo[moduloKey] === undefined) evaluacionesPorModulo[moduloKey] = 0;
+            }
+        }
 
         window.calificacionesEvaluacionesGuardadas = {};
 
-        const programa = (currentUser.programa || '').toLowerCase();
+        const programa = programaEval;
         let modulos = [];
 
         if (programa.includes('panaderia') || programa.includes('panadería')) {
@@ -8115,7 +8200,7 @@ async function loadCalificaciones() {
 
         modulos.forEach(modulo => {
             const moduloData = modulosCalif[modulo.id] || {};
-            const actividades = actividadesPorModulo[modulo.id] ?? moduloData.actividades ?? 0;
+            const actividades = (typeof moduloData.actividades === 'number' && moduloData.actividades > 0) ? moduloData.actividades : (actividadesPorModulo[modulo.id] ?? 0);
             const evaluaciones = evaluacionesPorModulo[modulo.id] ?? moduloData.evaluaciones ?? 0;
             const practica = moduloData.practica || 0;
             const feria = moduloData.feria || 0;
@@ -8193,6 +8278,15 @@ async function cargarEvaluacionesParaCalificaciones(estudianteEmail) {
                 const ultimaRespuesta = misRespuestas[misRespuestas.length - 1];
                 if (ultimaRespuesta.respuestas && evaluacion.preguntas) {
                     evaluacion.calificacionRecalculada = recalcularCalificacion(ultimaRespuesta.respuestas, evaluacion.preguntas);
+                }
+                // Fallback: usar calificación guardada en Firestore si no se pudo recalcular automáticamente
+                if (evaluacion.calificacionRecalculada === null || evaluacion.calificacionRecalculada === undefined) {
+                    evaluacion.calificacionRecalculada =
+                        ultimaRespuesta.calificacionRecalculada !== null && ultimaRespuesta.calificacionRecalculada !== undefined
+                            ? ultimaRespuesta.calificacionRecalculada
+                            : (ultimaRespuesta.calificacion !== null && ultimaRespuesta.calificacion !== undefined
+                                ? ultimaRespuesta.calificacion
+                                : null);
                 }
             }
         });

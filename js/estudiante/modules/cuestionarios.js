@@ -38,8 +38,26 @@ async function loadCuestionarios() {
         // Cargar estado de respuestas con listener en tiempo real
         const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
         if (currentUser) {
-            // Obtener reintentos disponibles para este estudiante
-            const reintentosDisponibles = await getReintentosDisponibles(currentUser.email);
+            // Listener en tiempo real para reintentos disponibles
+            let reintentosDisponibles = [];
+            const reintentosQuery = query(collection(db, 'reintentosEvaluaciones'), where('estudianteId', '==', currentUser.email));
+            
+            onSnapshot(reintentosQuery, (reintentosSnapshot) => {
+                reintentosDisponibles = reintentosSnapshot.docs
+                    .map(doc => ({ id: doc.id, ...doc.data() }))
+                    .filter(reintento => reintento.usado !== true); // Solo reintentos disponibles
+                
+                window.reintentosCache = reintentosDisponibles;
+                
+                // Re-renderizar cuando cambien los reintentos
+                if (filteredCuestionarios.length > 0) {
+                    const filtered = filterByUserAccess(allCuestionarios, reintentosDisponibles);
+                    filteredCuestionarios = filtered;
+                    sortCuestionarios();
+                    updateCuestionariosStats();
+                    renderCuestionarios();
+                }
+            });
             
             const respuestasQuery = query(collection(db, 'respuestasCuestionarios'), where('estudianteId', '==', currentUser.email));
             onSnapshot(respuestasQuery, (snapshot) => {

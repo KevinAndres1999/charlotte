@@ -7,6 +7,7 @@
     <title>Portal Estudiante | Charlotte</title>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
     <link rel="stylesheet" href="css/gamma-viewer.css">
+    <link rel="stylesheet" href="css/estudio-proyecto.css">
     <script src="https://cdn.ckeditor.com/ckeditor5/40.2.0/classic/ckeditor.js"></script>
 
 
@@ -4051,6 +4052,24 @@
         .pistas-h div, .pistas-v div { margin-bottom: 0.3rem; color: #475569; }
         .pista-num { font-weight: 700; color: #6366f1; margin-right: 0.3rem; }
 
+        .cw { display: flex; flex-direction: column; gap: 1.25rem; width: 100%; max-width: 48rem; min-width: 0; font-family: 'Segoe UI', sans-serif; }
+        .cw-grid-scroll { max-width: 100%; overflow-x: auto; padding: 0.25rem 0 0.5rem; }
+        .cw-grid { display: grid; width: max-content; gap: 2px; padding: 4px; background: #24313a; border-radius: 4px; }
+        .cw-bloque, .cw-casilla { width: 2.5rem; height: 2.5rem; }
+        .cw-bloque { background: #24313a; }
+        .cw-casilla { position: relative; background: #fff; }
+        .cw-numero { position: absolute; top: 2px; left: 3px; z-index: 1; font-size: 0.65rem; line-height: 1; color: #34444b; pointer-events: none; }
+        .cw-letra { box-sizing: border-box; display: block; width: 100%; height: 100%; border: 1px solid #b8c5c6; border-radius: 0; background: transparent; color: #182b30; font: 700 1.1rem 'Segoe UI', sans-serif; text-align: center; text-transform: uppercase; padding: 0.35rem 0 0; }
+        .cw-letra:focus { outline: 3px solid #c75637; outline-offset: -3px; background: #fff2e8; }
+        .cw-pistas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; }
+        .cw-pistas h5 { margin: 0 0 0.5rem; color: #12675e; font-size: 0.9rem; }
+        .cw-pistas ol { list-style: none; padding: 0; margin: 0; }
+        .cw-pista { width: 100%; padding: 0.4rem 0; border: 0; background: transparent; color: #34444b; font: inherit; font-size: 0.9rem; line-height: 1.4; text-align: left; cursor: pointer; }
+        .cw-pista:hover, .cw-pista:focus-visible { color: #a63e25; text-decoration: underline; }
+        .cw-pista span { color: #647779; white-space: nowrap; }
+        .cw-error { padding: 0.75rem; border-left: 3px solid #b45309; background: #fff7ed; color: #7c2d12; }
+        @media (max-width: 600px) { .cw-pistas { grid-template-columns: 1fr; gap: 0.75rem; } }
+
         /* Clasificar */
         .clasificar-wrapper { display: flex; flex-direction: column; gap: 1rem; }
         .clasificar-banco { background: #f1f5f9; border-radius: 10px; padding: 0.9rem; }
@@ -5732,7 +5751,7 @@
                 </div>
                 <div id="clasesContent" style="display: none;">
                     <div class="modulo-header" style="margin-bottom: 2rem;">
-                        <button onclick="volverAModulos()" class="btn-secondary" style="margin-bottom: 1rem;">
+                        <button onclick="volverAModulosDesdeInteractivas()" class="btn-secondary" style="margin-bottom: 1rem;">
                             <i class="fas fa-arrow-left"></i> Volver a módulos
                         </button>
                     </div>
@@ -5867,6 +5886,14 @@
             </section>
 
 
+            <!-- =================== CLASES INTERACTIVAS =================== -->
+            <section id="clasesInteractivas" class="section">
+                <h2 class="page-title"><i class="fas fa-layer-group"></i> Clases Interactivas</h2>
+                <p class="page-subtitle">Módulos didácticos con actividades y contenido multimedia</p>
+                <div id="clasesInteractivasContainer" class="grid"></div>
+            </section>
+
+
             <section id="cuestionarios" class="section">
                 <h2 class="page-title">Cuestionarios</h2>
                 <p class="page-subtitle">Evaluaciones y prácticas</p>
@@ -5891,101 +5918,8 @@
 
             <!-- =================== MI PROYECTO =================== -->
             <section id="proyecto" class="section">
-                <h2 class="page-title"><i class="fas fa-lightbulb"></i> Mi Proyecto Empresarial</h2>
-                <p class="page-subtitle">Crea tu plan de negocio paso a paso con la ayuda de IA</p>
-
-                <div class="project-wizard">
-                    <div class="wizard-steps">
-                        <div class="wizard-steps-header">
-                            <h3><i class="fas fa-rocket"></i> Tu Progreso</h3>
-                            <p>Completa cada módulo para crear tu plan</p>
-                        </div>
-                        <div class="step" data-step="1" onclick="goToModule(1)">
-                            <div class="step-number"><span>1</span></div>
-                            <div class="step-content">
-                                <div class="step-title">Identificación del Negocio</div>
-                                <div class="step-description">Nombre, eslogan, misión y visión</div>
-                                <div class="step-status"></div>
-                            </div>
-                        </div>
-                        <div class="step" data-step="2" onclick="goToModule(2)">
-                            <div class="step-number"><span>2</span></div>
-                            <div class="step-content">
-                                <div class="step-title">Análisis de Mercado</div>
-                                <div class="step-description">Clientes, competencia y propuesta de valor</div>
-                                <div class="step-status"></div>
-                            </div>
-                        </div>
-                        <div class="step" data-step="3" onclick="goToModule(3)">
-                            <div class="step-number"><span>3</span></div>
-                            <div class="step-content">
-                                <div class="step-title">Operaciones y Procesos</div>
-                                <div class="step-description">Servicios, procesos y recursos</div>
-                                <div class="step-status"></div>
-                            </div>
-                        </div>
-                        <div class="step" data-step="4" onclick="goToModule(4)">
-                            <div class="step-number"><span>4</span></div>
-                            <div class="step-content">
-                                <div class="step-title">Marketing y Ventas</div>
-                                <div class="step-description">Canales, estrategias y campañas</div>
-                                <div class="step-status"></div>
-                            </div>
-                        </div>
-                        <div class="step" data-step="5" onclick="goToModule(5)">
-                            <div class="step-number"><span>5</span></div>
-                            <div class="step-content">
-                                <div class="step-title">Finanzas Básicas</div>
-                                <div class="step-description">Inversión, precios y proyecciones</div>
-                                <div class="step-status"></div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="wizard-content">
-                        <div class="ai-chat-container">
-                            <div class="chat-header">
-                                <div class="chat-header-avatar">🤖</div>
-                                <div class="chat-header-info">
-                                    <h4>Charlotte</h4>
-                                    <p>Tu tutora de emprendimiento</p>
-                                </div>
-                                <div class="chat-header-status">
-                                    <span class="status-dot"></span>
-                                    <span>En línea</span>
-                                </div>
-                            </div>
-                            <div class="chat-messages" id="projectChat">
-                            </div>
-                            <div class="chat-input-container" id="projectInputContainer">
-                                <textarea id="projectInput" placeholder="Escribe tu respuesta aquí..." rows="2"></textarea>
-                                <button id="sendProjectBtn" type="button">
-                                    <i class="fas fa-paper-plane"></i>
-                                </button>
-                            </div>
-                            <div class="chat-help" id="chatCommandsHelp">
-                                💡 <strong>Comandos:</strong> "siguiente" para continuar • "anterior" para volver • "corregir" para editar respuesta • "reiniciar" para empezar de nuevo
-                            </div>
-                        </div>
-                        <div class="project-summary">
-                            <h3><i class="fas fa-clipboard-list"></i> Resumen del Proyecto</h3>
-                            <div id="projectSummary"></div>
-                            <div class="project-actions">
-                                <button onclick="resetProject()" class="btn btn-danger">
-                                    <i class="fas fa-trash-alt"></i> Reiniciar Proyecto
-                                </button>
-                                <button onclick="completeProject()" class="btn btn-primary" id="completeProjectBtn" style="display: none;">
-                                    <i class="fas fa-check-circle"></i> Completar Proyecto
-                                </button>
-                                <button onclick="previewProjectBook()" class="btn btn-secondary" id="previewProjectBtn" style="display: none;">
-                                    <i class="fas fa-eye"></i> Vista Previa
-                                </button>
-                                <button onclick="printProjectBook()" class="btn btn-print" id="printProjectBtn" style="display: none;">
-                                    <i class="fas fa-print"></i> Imprimir Proyecto
-                                </button>
-                            </div>
-                        </div>
-                    </div>
+                <div id="estudioProyecto">
+                    <p>Cargando tu estudio de proyecto...</p>
                 </div>
             </section>
 <section id="calculadora-container" class="section">
@@ -6460,6 +6394,7 @@
     </div>
 
     <script type="module" src="js/estudiante/app.js"></script>
+    <script type="module" src="js/estudiante/modules/clases-interactivas.js"></script>
     <script type="module" src="js/estudiante/asistencias-pagos.js"></script>
 
 </body>

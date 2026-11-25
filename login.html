@@ -507,7 +507,8 @@
             e.preventDefault();
             console.log('📤 Form submitted');
 
-            const email = document.getElementById('email').value.trim();
+            const enteredEmail = document.getElementById('email').value.trim();
+            const email = enteredEmail.toLowerCase();
             const password = document.getElementById('password').value;
             const submitBtn = loginForm.querySelector('.btn-login');
 
@@ -553,11 +554,21 @@
                     
                     const q = query(collection(db, 'users'), where('email', '==', email), limit(5));
 
-                    const querySnapshot = await withRetry(
+                    let querySnapshot = await withRetry(
                         () => getDocs(q),
                         3,  // 3 intentos
                         20000  // 20 segundos base timeout
                     );
+
+                    // Compatibilidad con registros antiguos que guardaron mayúsculas.
+                    if (querySnapshot.empty && enteredEmail !== email) {
+                        const legacyCaseQuery = query(collection(db, 'users'), where('email', '==', enteredEmail), limit(5));
+                        querySnapshot = await withRetry(
+                            () => getDocs(legacyCaseQuery),
+                            2,
+                            15000
+                        );
+                    }
 
                     if (!querySnapshot.empty) {
                         // Puede haber documentos duplicados (mismo email, distinto ID).
@@ -583,11 +594,20 @@
                         // Si no se encuentra en users, buscar en pendingStudents
                         console.log('🔍 User not found in users, checking pendingStudents...');
                         const pendingQuery = query(collection(db, 'pendingStudents'), where('email', '==', email), limit(1));
-                        const pendingSnapshot = await withRetry(
+                        let pendingSnapshot = await withRetry(
                             () => getDocs(pendingQuery),
                             2,
                             15000
                         );
+
+                        if (pendingSnapshot.empty && enteredEmail !== email) {
+                            const legacyPendingQuery = query(collection(db, 'pendingStudents'), where('email', '==', enteredEmail), limit(1));
+                            pendingSnapshot = await withRetry(
+                                () => getDocs(legacyPendingQuery),
+                                2,
+                                15000
+                            );
+                        }
                         
                         if (!pendingSnapshot.empty) {
                             // Usuario existe pero está pendiente de aprobación
@@ -636,12 +656,20 @@
                             }
                         } catch (authError) {
                             console.error('Firebase Auth error:', authError.code);
-                            if (authError.code === 'auth/invalid-credential') {
+                            if (authError.code === 'auth/invalid-credential' || authError.code === 'auth/wrong-password') {
                                 showMessage('Contraseña incorrecta.', 'error');
                             } else if (authError.code === 'auth/user-not-found') {
                                 showMessage('Usuario no encontrado.', 'error');
+                            } else if (authError.code === 'auth/user-disabled') {
+                                showMessage('Esta cuenta está deshabilitada. Contacta al administrador.', 'error');
+                            } else if (authError.code === 'auth/too-many-requests') {
+                                showMessage('Demasiados intentos. Espera unos minutos y vuelve a intentarlo.', 'error');
+                            } else if (authError.code === 'auth/network-request-failed') {
+                                showMessage('No se pudo conectar con el servicio. Verifica tu internet e inténtalo nuevamente.', 'error');
+                            } else if (authError.code === 'auth/invalid-email') {
+                                showMessage('El formato del correo electrónico no es válido.', 'error');
                             } else {
-                                showMessage('Error de autenticación.', 'error');
+                                showMessage('No se pudo iniciar sesión. Inténtalo nuevamente o usa “¿Olvidaste tu contraseña?”.', 'error');
                             }
                             submitBtn.disabled = false;
                             submitBtn.innerHTML = 'Iniciar Sesión';
@@ -837,7 +865,7 @@
                                 console.warn('⚠️ No se pudo guardar ID token:', e.message);
                             }
                         } else {
-                            console.log('👤 Usuario es estudiante, omitiendo Firebase ID token');
+                            console.log('👤 Usuario no es admin, omitiendo Firebase ID token');
                         }
                         
                         console.log('✅ Preparación de tokens completada');
@@ -904,6 +932,9 @@
                                 console.log('➡️ Redirigiendo a estudiante.html');
                                 // En este punto, solo estudiantes con status 'cursando' o 'active' llegan aquí
                                 window.location.href = 'estudiante.html';
+                            } else if (userData.role === 'teacher' || userData.role === 'docente') {
+                                console.log('➡️ Redirigiendo a docentes.html');
+                                window.location.href = 'docentes.html';
                             } else {
                                 console.error('❌ Rol desconocido:', userData.role);
                                 showMessage('Rol no reconocido. Por favor contacta al administrador.', 'error');

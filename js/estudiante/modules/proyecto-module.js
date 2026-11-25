@@ -36,6 +36,8 @@ async function callAIViaProxy(prompt, model = 'google/gemini-2.5-flash', maxToke
         while (retryCount <= maxRetries) {
             try {
                 // Llamar directamente a OpenRouter (igual que el chatbot y admin)
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), 60000); // 60s timeout
                 const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
                     method: 'POST',
                     headers: {
@@ -52,8 +54,10 @@ async function callAIViaProxy(prompt, model = 'google/gemini-2.5-flash', maxToke
                         }],
                         max_tokens: parseInt(maxTokens),
                         temperature: parseFloat(temperature)
-                    })
+                    }),
+                    signal: controller.signal
                 });
+                clearTimeout(timeoutId);
 
                 // Si la respuesta es exitosa
                 if (response.ok) {
@@ -421,9 +425,12 @@ export function init(db) {
 
         // Verificar si el módulo actual está completo
         // Para Módulo 5, construir campos dinámicos desde Module 3 ANTES de verificar
+        // Solo regenerar si módulo 5 no tiene datos guardados (para no perder respuestas)
         if (currentModule === 5) {
             const parsed = parseProductNames(projectData[3]?.servicios_principales?.answer || '');
-            if (parsed.length > 0 && Object.keys(module.fields).length <= 3) {
+            const module5Data = projectData[5] || {};
+            const hasModule5Data = Object.keys(module5Data).some(k => module5Data[k]?.answer);
+            if (parsed.length > 0 && Object.keys(module.fields).length <= 3 && !hasModule5Data) {
                 projectStructure[5].fields = buildModule5Fields(parsed);
             }
         }
@@ -1938,7 +1945,8 @@ ${prompt}`;
         if (analysis.toUpperCase().includes('EXCELENTE:') || analysis.toUpperCase().includes('APROBADO:')) {
             // Respuesta excelente - guardar directamente
             const approvedResponse = analysis.split(/EXCELENTE:|APROBADO:/)[1].trim() || userResponse;
-            addChatMessage(`¡Excelente! ${getPositiveFeedback ? getPositiveFeedback(question.id) : '¡Muy bien!'}`, 'ai');
+            const feedback = (typeof getPositiveFeedback === 'function' && question?.id) ? getPositiveFeedback(question.id) : '¡Muy bien!';
+            addChatMessage(`¡Excelente! ${feedback}`, 'ai');
             saveResponseAndContinue(approvedResponse, question);
         } else {
             // Necesita mejoras - mostrar opciones
@@ -2147,7 +2155,7 @@ Sé constructivo pero EXIGENTE - tu objetivo es crear proyectos PROFESIONALES de
             'competencia': '¡Análisis de competencia muy útil!',
             'propuesta_valor': '¡Propuesta de valor única y convincente!'
         };
-        return feedbacks[questionId] || '¡Muy bien!继续前进！';
+        return feedbacks[questionId] || '¡Muy bien!';
     }
 
     function saveResponseAndContinue(response, question) {
@@ -2436,8 +2444,8 @@ ${prompt}`;
             replaceLastMessage(aiResponse, 'ai');
 
             // Agregar a conversaciones globales
-            projectConversations.push({ role: 'user', content: message });
-            projectConversations.push({ role: 'assistant', content: aiResponse });
+            addConversationMessage('user', message);
+            addConversationMessage('assistant', aiResponse);
 
             // Guardar en projectData
             saveProjectData(message, aiResponse);
@@ -2480,7 +2488,14 @@ ${prompt}`;
 
         chat.appendChild(messageDiv);
         chat.scrollTop = chat.scrollHeight;
-        projectConversations.push({ role: type === 'user' ? 'user' : 'assistant', content: message });
+        addConversationMessage(type === 'user' ? 'user' : 'assistant', message);
+    }
+
+    function addConversationMessage(role, content) {
+        projectConversations.push({ role, content });
+        if (projectConversations.length > 100) {
+            projectConversations = projectConversations.slice(-60);
+        }
     }
 
     function replaceLastMessage(newMessage, type, messageType) {

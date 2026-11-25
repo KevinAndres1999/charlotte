@@ -209,6 +209,11 @@
             opacity: 1;
         }
 
+        .question-card.needs-answer {
+            border: 2px solid #e53e3e;
+            box-shadow: 0 0 0 3px rgba(229, 62, 62, 0.12);
+        }
+
         @keyframes slideInUp {
             from {
                 transform: translateY(20px);
@@ -979,17 +984,9 @@
                     </div>
 
                     <div class="navigation">
-                        <button class="nav-btn prev" id="prevBtn" onclick="previousQuestion()">
-                            <i class="fas fa-arrow-left"></i>
-                            Anterior
-                        </button>
-                        <button class="nav-btn next" id="nextBtn" onclick="nextQuestion()">
+                        <button class="nav-btn next" id="nextBtn" onclick="submitQuiz()">
                             Siguiente
                             <i class="fas fa-arrow-right"></i>
-                        </button>
-                        <button class="nav-btn submit" id="submitBtn" onclick="submitQuiz()" style="display: none;">
-                            <i class="fas fa-paper-plane"></i>
-                            Enviar Respuestas
                         </button>
                     </div>
                 </div>
@@ -1019,6 +1016,7 @@ let currentUser = null;
 let intentosRealizados = 0;
 let revisionCalificacion = null;
 let isRevisionMode = false;
+let isRetry = false; // Bandera para identificar si es un reintento
 
 // =================== INICIALIZACIÓN ===================
 document.addEventListener('DOMContentLoaded', () => {
@@ -1116,6 +1114,16 @@ async function loadRespuestasParaRevision(quizId, estudianteEmail) {
             numeroIntentos: respuestaData.cuestionarioInfo?.numeroIntentos || 1,
             intentos: respuestaData.cuestionarioInfo?.numeroIntentos || 1
         };
+        
+        // Restaurar el orden de respuestas de las preguntas relacionar para la revisión
+        if (respuestaData.preguntasDetalladas && Array.isArray(respuestaData.preguntasDetalladas)) {
+            window._relacionarDerechas = window._relacionarDerechas || {};
+            respuestaData.preguntasDetalladas.forEach((pregunta, index) => {
+                if (pregunta.derechas && Array.isArray(pregunta.derechas)) {
+                    window._relacionarDerechas[index] = pregunta.derechas;
+                }
+            });
+        }
         
         // Cargar las respuestas del estudiante
         answers = respuestaData.preguntasDetalladas ? 
@@ -1216,8 +1224,10 @@ async function loadQuiz(quizId) {
             });
             
             tieneReintentoPermitido = reintentosDisponibles.length > 0;
+            isRetry = tieneReintentoPermitido; // Establecer bandera de reintento
         } catch (error) {
             console.log('Error verificando reintentos:', error);
+            isRetry = false;
         }
         
         // Verificar si puede responder
@@ -1387,9 +1397,7 @@ function verRevisionDetallada() {
                 if (detalle.opciones) currentQuiz.preguntas[index].opciones = detalle.opciones;
                 if (detalle.respuestasCorrectas) currentQuiz.preguntas[index].respuestas = detalle.respuestasCorrectas;
                 if (detalle.pares) currentQuiz.preguntas[index].pares = detalle.pares;
-                if (detalle.elementos) currentQuiz.preguntas[index].elementos = detalle.elementos;
-                if (detalle.categorias) currentQuiz.preguntas[index].categorias = detalle.categorias;
-                if (detalle.itemsCorrectos) currentQuiz.preguntas[index].itemsCorrectos = detalle.itemsCorrectos;
+                if (detalle.derechas) currentQuiz.preguntas[index].derechas = detalle.derechas;
             }
         });
     }
@@ -1510,7 +1518,7 @@ function renderQuizRevision() {
         } else if (tipo === 'relacionar') {
             const pares = pregunta.pares || [];
             const matched = respuestaEstudiante || {};
-            const derechas = window._relacionarDerechas?.[index] || pares.map(p => p.derecha);
+            const derechas = pregunta.derechas || window._relacionarDerechas?.[index] || pares.map(p => p.derecha);
             let correctCount = 0;
             optionsHtml = `<div class="relacionar-container">
                 <div class="relacionar-col"><h4>Términos</h4>
@@ -1949,13 +1957,57 @@ window.ordenarDrop = function(event, questionIndex, targetIndex) {
     updateNavigation();
 };
 
+function isAnswerComplete(answer, pregunta) {
+    if (answer === null || answer === undefined) return false;
+
+    const tipo = pregunta.tipo || 'multiple';
+    if (tipo === 'multiple' || tipo === 'quiz') {
+        return Number.isInteger(answer) && answer >= 0;
+    }
+    if (tipo === 'verdadero_falso') return typeof answer === 'boolean';
+    if (tipo === 'completar') {
+        const esperado = pregunta.respuestas?.length ??
+            ((pregunta.texto || pregunta.pregunta || '').split('[BLANK]').length - 1);
+        return Array.isArray(answer) && esperado > 0 &&
+            answer.length >= esperado && answer.slice(0, esperado).every(value => typeof value === 'string' && value.trim());
+    }
+    if (tipo === 'relacionar') {
+        const pares = pregunta.pares || [];
+        return pares.length > 0 && pares.every((_, index) =>
+            Object.prototype.hasOwnProperty.call(answer, index) && answer[index] !== null && answer[index] !== undefined
+        );
+    }
+    if (tipo === 'clasificar') {
+        const elementos = pregunta.elementos || [];
+        return elementos.length > 0 && elementos.every((_, index) =>
+            Object.prototype.hasOwnProperty.call(answer, index) && answer[index] !== null && answer[index] !== undefined
+        );
+    }
+    if (tipo === 'ordenar') {
+        const total = (pregunta.itemsCorrectos || pregunta.items || []).length;
+        return Array.isArray(answer) && answer.length === total && total > 0;
+    }
+    if (tipo === 'escritura_libre' || tipo === 'open') {
+        return typeof answer === 'string' && answer.trim().length > 0;
+    }
+    return typeof answer === 'string' ? answer.trim().length > 0 : true;
+}
+
+function getUnansweredQuestionIndexes() {
+    return currentQuiz.preguntas
+        .map((pregunta, index) => isAnswerComplete(answers[index], pregunta) ? -1 : index)
+        .filter(index => index !== -1);
+}
+
 function renderQuestionNav() {
     const nav = document.getElementById('questionNav');
     nav.innerHTML = '';
 
     currentQuiz.preguntas.forEach((_, index) => {
         const dot = document.createElement('div');
-        const isAns = answers[index] !== null && answers[index] !== undefined;
+        const isAns = isAnswerComplete(answers[index], currentQuiz.preguntas[index]);
+        const questionCard = document.getElementById(`question-${index}`);
+        if (isAns) questionCard?.classList.remove('needs-answer');
         dot.className = `question-dot ${index === currentQuestionIndex ? 'active' : ''} ${isAns ? 'answered' : ''}`;
         dot.textContent = index + 1;
         dot.onclick = () => goToQuestion(index);
@@ -2007,30 +2059,16 @@ function previousQuestion() {
 window.previousQuestion = previousQuestion;
 
 function nextQuestion() {
-    if (currentQuestionIndex < currentQuiz.preguntas.length - 1) {
-        currentQuestionIndex++;
-        renderQuestions();
-        renderQuestionNav();
-        updateNavigation();
-    }
+    window.submitQuiz();
 }
 
 window.nextQuestion = nextQuestion;
 
 function updateNavigation() {
-    const prevBtn = document.getElementById('prevBtn');
     const nextBtn = document.getElementById('nextBtn');
-    const submitBtn = document.getElementById('submitBtn');
-
-    prevBtn.disabled = currentQuestionIndex === 0;
-    nextBtn.disabled = currentQuestionIndex === currentQuiz.preguntas.length - 1;
-    
-    if (currentQuestionIndex === currentQuiz.preguntas.length - 1) {
-        nextBtn.style.display = 'none';
-        submitBtn.style.display = 'inline-flex';
-    } else {
+    if (nextBtn) {
         nextBtn.style.display = 'inline-flex';
-        submitBtn.style.display = 'none';
+        nextBtn.innerHTML = '<i class="fas fa-paper-plane"></i> Siguiente';
     }
 
     // Actualizar progreso
@@ -2038,7 +2076,9 @@ function updateNavigation() {
 }
 
 function updateProgress() {
-    const answered = answers.filter(answer => answer !== null).length;
+    const answered = currentQuiz.preguntas.filter((pregunta, index) =>
+        isAnswerComplete(answers[index], pregunta)
+    ).length;
     const progress = (answered / currentQuiz.preguntas.length) * 100;
     
     // Actualizar indicador circular
@@ -2054,25 +2094,23 @@ function updateProgress() {
 }
 
 window.submitQuiz = async function(autoSubmit = false) {
-    const submitBtn = document.getElementById('submitBtn');
-    if (submitBtn) submitBtn.disabled = true;
+    const nextBtn = document.getElementById('nextBtn');
+    if (nextBtn) nextBtn.disabled = true;
 
-    function isAnswered(answer, tipo) {
-        if (answer === null || answer === undefined) return false;
-        if ((tipo==='multiple'||tipo==='quiz'||tipo==='verdadero_falso') && answer === null) return false;
-        if (tipo==='completar') return Array.isArray(answer) && answer.some(v => v && v.trim());
-        if (tipo==='relacionar') return typeof answer==='object' && Object.keys(answer).length > 0;
-        if (tipo==='clasificar') return typeof answer==='object' && Object.keys(answer).length > 0;
-        if (tipo==='ordenar') return Array.isArray(answer) && answer.length > 0;
-        if (tipo==='escritura_libre'||tipo==='open') return typeof answer==='string' && answer.trim().length > 0;
-        return answer !== null;
-    }
-    const unanswered = currentQuiz.preguntas.findIndex((p, i) => !isAnswered(answers[i], p.tipo||'multiple'));
-    if (unanswered !== -1) {
-        alert(`Por favor responde la pregunta ${unanswered + 1} antes de enviar.`);
-        goToQuestion(unanswered);
-        if (submitBtn) submitBtn.disabled = false;
-        return;
+    const unanswered = getUnansweredQuestionIndexes();
+    if (unanswered.length > 0 && !autoSubmit) {
+        unanswered.forEach(index => document.getElementById(`question-${index}`)?.classList.add('needs-answer'));
+        const numeros = unanswered.map(index => index + 1).join(', ');
+        const continuar = confirm(
+            `Falta completar ${unanswered.length === 1 ? 'la pregunta' : 'las preguntas'} ${numeros}.\n\n` +
+            `Pulsa “Aceptar” para continuar y enviar el cuestionario sin completar ${unanswered.length === 1 ? 'esta pregunta' : 'estas preguntas'}, ` +
+            'o “Cancelar” para volver y responderlas.'
+        );
+        if (!continuar) {
+            if (nextBtn) nextBtn.disabled = false;
+            document.getElementById(`question-${unanswered[0]}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            return;
+        }
     }
 
     const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
@@ -2126,6 +2164,8 @@ window.submitQuiz = async function(autoSubmit = false) {
             const tipo = pregunta.tipo || 'multiple';
             const resp = answers[index];
             let esCorrecta = false;
+            let puntosParcialesEstaPreg = 0; // Para preguntas con calificación parcial
+            let totalElementosPregunta = 1; // Por defecto 1 para preguntas simples
             let detalles = {
                 indice: index,
                 pregunta: pregunta.pregunta,
@@ -2138,46 +2178,89 @@ window.submitQuiz = async function(autoSubmit = false) {
             if (tipo === 'multiple' || tipo === 'quiz') {
                 const corrIdx = pregunta.respuestaCorrecta !== undefined ? pregunta.respuestaCorrecta : pregunta.correcta;
                 esCorrecta = resp === corrIdx;
+                puntosParcialesEstaPreg = esCorrecta ? 1 : 0;
                 detalles.respuestaCorrecta = corrIdx;
                 detalles.opciones = pregunta.opciones;
             } else if (tipo === 'verdadero_falso') {
                 esCorrecta = resp === pregunta.respuestaCorrecta;
+                puntosParcialesEstaPreg = esCorrecta ? 1 : 0;
                 detalles.respuestaCorrecta = pregunta.respuestaCorrecta;
             } else if (tipo === 'completar') {
                 const esperadas = pregunta.respuestas || [];
                 const blanks = resp || [];
-                esCorrecta = esperadas.length > 0 && esperadas.every((e, i) =>
-                    (blanks[i]||'').trim().toLowerCase() === e.trim().toLowerCase()
-                );
+                totalElementosPregunta = esperadas.length || 1;
+                // Contar cuántos blancos son correctos (calificación parcial)
+                puntosParcialesEstaPreg = 0;
+                esperadas.forEach((e, i) => {
+                    if ((blanks[i]||'').trim().toLowerCase() === e.trim().toLowerCase()) {
+                        puntosParcialesEstaPreg++;
+                    }
+                });
+                esCorrecta = puntosParcialesEstaPreg === totalElementosPregunta;
                 detalles.respuestasCorrectas = esperadas;
                 detalles.respuestaCorrecta = esperadas;
+                detalles.elementosCorrectos = puntosParcialesEstaPreg;
+                detalles.totalElementos = totalElementosPregunta;
             } else if (tipo === 'relacionar') {
                 const pares = pregunta.pares || [];
                 const derechas = window._relacionarDerechas?.[index] || pares.map(p => p.derecha);
                 const matched = resp || {};
-                esCorrecta = pares.length > 0;
+                totalElementosPregunta = pares.length || 1;
+                // Contar cuántos pares son correctos (calificación parcial)
+                puntosParcialesEstaPreg = 0;
                 pares.forEach((par, li) => {
                     const rightIdx = matched[li];
-                    if (rightIdx === undefined || derechas[rightIdx] !== par.derecha) esCorrecta = false;
+                    if (rightIdx !== undefined && derechas[rightIdx] === par.derecha) {
+                        puntosParcialesEstaPreg++;
+                    }
                 });
+                esCorrecta = puntosParcialesEstaPreg === totalElementosPregunta;
                 detalles.pares = pares;
+                detalles.derechas = derechas;
+                detalles.elementosCorrectos = puntosParcialesEstaPreg;
+                detalles.totalElementos = totalElementosPregunta;
             } else if (tipo === 'clasificar') {
                 const elementos = pregunta.elementos || [];
                 const categorias = pregunta.categorias || [];
                 const placed = resp || {};
-                esCorrecta = elementos.length > 0;
+                totalElementosPregunta = elementos.length || 1;
+                // Contar cuántos elementos son clasificados correctamente (calificación parcial)
+                puntosParcialesEstaPreg = 0;
                 elementos.forEach((el, ei) => {
                     const catIdx = placed[ei];
-                    if (catIdx === undefined || categorias[catIdx] !== el.categoria) esCorrecta = false;
+                    if (catIdx !== undefined && categorias[catIdx] === el.categoria) {
+                        puntosParcialesEstaPreg++;
+                    }
                 });
+                esCorrecta = puntosParcialesEstaPreg === totalElementosPregunta;
                 detalles.elementos = elementos;
                 detalles.categorias = categorias;
+                detalles.elementosCorrectos = puntosParcialesEstaPreg;
+                detalles.totalElementos = totalElementosPregunta;
             } else if (tipo === 'ordenar') {
-                const itemsCorrectos = pregunta.itemsCorrectos || pregunta.items || [];
+                // Reconstruir orden correcto si no existe itemsCorrectos
+                let itemsCorrectos = pregunta.itemsCorrectos;
+                if (!itemsCorrectos && pregunta.ordenCorrecto && pregunta.items) {
+                    itemsCorrectos = [];
+                    pregunta.ordenCorrecto.forEach((origIdx, currentIdx) => {
+                        itemsCorrectos[origIdx] = pregunta.items[currentIdx];
+                    });
+                }
+                if (!itemsCorrectos) itemsCorrectos = [];
                 const respOrden = resp || [];
-                esCorrecta = itemsCorrectos.length > 0 && itemsCorrectos.every((item, i) => item === respOrden[i]);
+                totalElementosPregunta = itemsCorrectos.length || 1;
+                // Contar cuántos items están en la posición correcta (calificación parcial)
+                puntosParcialesEstaPreg = 0;
+                itemsCorrectos.forEach((item, i) => {
+                    if (respOrden[i] === item) {
+                        puntosParcialesEstaPreg++;
+                    }
+                });
+                esCorrecta = puntosParcialesEstaPreg === totalElementosPregunta;
                 detalles.itemsCorrectos = itemsCorrectos;
                 detalles.respuestaCorrecta = itemsCorrectos;
+                detalles.elementosCorrectos = puntosParcialesEstaPreg;
+                detalles.totalElementos = totalElementosPregunta;
             } else {
                 preguntasAbiertas.push({
                     indice: index,
@@ -2188,14 +2271,23 @@ window.submitQuiz = async function(autoSubmit = false) {
 
             detalles.correcta = esCorrecta;
             preguntasDetalladas.push(detalles);
-            if (esCorrecta && tipo !== 'escritura_libre' && tipo !== 'open') {
-                correctas++;
+            if (tipo !== 'escritura_libre' && tipo !== 'open') {
+                // Para preguntas complejas, sumar el promedio de aciertos
+                if (tipo === 'completar' || tipo === 'relacionar' || tipo === 'clasificar' || tipo === 'ordenar') {
+                    correctas += (puntosParcialesEstaPreg / totalElementosPregunta);
+                } else {
+                    // Para preguntas simples, sumar 1 si es correcta
+                    if (esCorrecta) correctas++;
+                }
             }
         });
 
         const totalAutoGradable = currentQuiz.preguntas.length - preguntasAbiertas.length;
         respuestasData.puntosPorPregunta = puntosPorPregunta;
-        respuestasData.calificacionAutomatica = Math.round((correctas / totalAutoGradable) * 100);
+        // correctas ya es un decimal con los puntos parciales sumados
+        respuestasData.calificacionAutomatica = totalAutoGradable > 0
+            ? Math.round((correctas / totalAutoGradable) * 100)
+            : 0;
         respuestasData.calificacionAbiertas = 0;
         respuestasData.preguntasAbiertas = preguntasAbiertas;
         respuestasData.calificada = preguntasAbiertas.length === 0;
@@ -2214,8 +2306,11 @@ window.submitQuiz = async function(autoSubmit = false) {
             respuestasData.numeroIntento = 1;
         }
 
-        if (autoSubmit) {
+        // NUNCA usar autoSubmit para reintentos - siempre mostrar modal de confirmación
+        // para que el flujo sea idéntico al primer intento
+        if (autoSubmit && !isRetry) {
             await setDoc(docRef, respuestasData);
+            await marcarReintentoCompleadoCuestionario(currentUser.email, currentQuiz.id);
             await otorgarPuntosCuestionario(currentUser);
             window.location.href = 'estudiante.html';
         } else {
@@ -2229,9 +2324,32 @@ window.submitQuiz = async function(autoSubmit = false) {
     } catch (error) {
         console.error('Error preparing quiz submission:', error);
         alert('Error al preparar el envío. Inténtalo de nuevo.');
-        if (submitBtn) submitBtn.disabled = false;
+        if (nextBtn) nextBtn.disabled = false;
     }
 };
+
+async function marcarReintentoCompleadoCuestionario(estudianteEmail, cuestionarioId) {
+    try {
+        const reintentosQuery = query(
+            collection(db, 'reintentosEvaluaciones'),
+            where('estudianteId', '==', estudianteEmail),
+            where('cuestionarioId', '==', cuestionarioId),
+            where('usado', '==', false)
+        );
+        const reintentosSnapshot = await getDocs(reintentosQuery);
+        
+        // Marcar todos los reintentos disponibles como usados
+        for (const reintentoDoc of reintentosSnapshot.docs) {
+            await updateDoc(reintentoDoc.ref, {
+                usado: true,
+                fechaUso: new Date()
+            });
+            console.log('Reintento marcado como usado:', reintentoDoc.id);
+        }
+    } catch (error) {
+        console.error('Error marcando reintento como usado:', error);
+    }
+}
 
 async function otorgarPuntosCuestionario(currentUser) {
     let puntosPorCuestionario = 25;
@@ -2274,14 +2392,16 @@ async function confirmarEnvioCuestionario() {
 
     const { respuestasData, docId, existingDoc } = JSON.parse(pending);
     const docRef = doc(db, 'respuestasCuestionarios', docId);
-    const submitBtn = document.getElementById('submitBtn');
-    if (submitBtn) submitBtn.disabled = true;
+    const nextBtn = document.getElementById('nextBtn');
+    if (nextBtn) nextBtn.disabled = true;
 
     try {
         await setDoc(docRef, respuestasData);
         console.log('Respuesta guardada exitosamente en Firebase:', docId);
 
         const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
+        const quizId = respuestasData.cuestionarioId || respuestasData.evaluacionId;
+        await marcarReintentoCompleadoCuestionario(currentUser.email, quizId);
         await otorgarPuntosCuestionario(currentUser);
 
         sessionStorage.removeItem('pendingQuizSubmission');
@@ -2289,7 +2409,7 @@ async function confirmarEnvioCuestionario() {
     } catch (error) {
         console.error('Error guardando respuesta:', error);
         alert('Error al enviar las respuestas. Inténtalo de nuevo.');
-        if (submitBtn) submitBtn.disabled = false;
+        if (nextBtn) nextBtn.disabled = false;
     }
 }
 
