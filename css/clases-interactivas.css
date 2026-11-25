@@ -261,6 +261,50 @@
 @keyframes ci-turn-out { to { opacity: 0; transform: translateY(-10px); } }
 @keyframes ci-turn-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
 
+/* Hoja que gira sobre el lomo al cambiar de página */
+.ci-book { perspective: 2600px; }
+.ci-flipper {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 50%;
+    z-index: 3;
+    transform-style: preserve-3d;
+    pointer-events: none;
+    animation-duration: 0.8s;
+    animation-timing-function: cubic-bezier(0.645, 0.045, 0.355, 1);
+    animation-fill-mode: forwards;
+}
+.ci-flipper.is-next { left: 50%; transform-origin: left center; animation-name: ci-flip-next; }
+.ci-flipper.is-prev { left: 0; transform-origin: right center; animation-name: ci-flip-prev; }
+@keyframes ci-flip-next { from { transform: rotateY(0); } to { transform: rotateY(-180deg); } }
+@keyframes ci-flip-prev { from { transform: rotateY(0); } to { transform: rotateY(180deg); } }
+.ci-flipper .ci-flip-face {
+    position: absolute;
+    inset: 0;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--ci-paper);
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+}
+.ci-flipper .ci-flip-back { transform: rotateY(180deg); }
+.ci-flipper .ci-flip-face::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    background: linear-gradient(90deg, rgba(60, 40, 10, 0.34), rgba(60, 40, 10, 0));
+    opacity: 0;
+    pointer-events: none;
+    animation-duration: 0.8s;
+    animation-fill-mode: forwards;
+}
+.ci-flipper .ci-flip-front::before { animation-name: ci-shade-front; }
+.ci-flipper .ci-flip-back::before { animation-name: ci-shade-back; }
+@keyframes ci-shade-front { 0% { opacity: 0; } 55% { opacity: 1; } 100% { opacity: 1; } }
+@keyframes ci-shade-back { 0%, 45% { opacity: 1; } 100% { opacity: 0; } }
+
 .ci-page { position: relative; min-width: 0; min-height: 30rem; padding: 2.4rem 2.6rem 3.4rem; }
 .ci-page-left { border-radius: 12px 0 0 12px; }
 .ci-page-right {
@@ -765,6 +809,7 @@
 
 /* ---------- Adaptación a pantallas pequeñas ---------- */
 @media (max-width: 860px) {
+    .ci-flipper { display: none; }
     .ci-visor-body { padding: 1rem 0.6rem 2rem; }
     .ci-book { grid-template-columns: 1fr; border-radius: 14px; }
     .ci-book::before { display: none; }

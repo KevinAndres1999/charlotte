@@ -17,6 +17,7 @@ let currentSectionIndex = 0;
 let estudianteProgressoClases = {};
 let ultimoModuloCargado = null;
 let navegando = false;
+let animandoPagina = false;
 let temporizadorPagina = null;
 let overflowPrevio = '';
 let clasifSeleccion = {};
@@ -466,19 +467,22 @@ function mostrarVisorClaseInteractiva() {
     document.getElementById('visorClaseInteractiva')?.focus();
 }
 
-/** Dibuja las dos páginas del libro con la lección actual. */
-function renderizarPaginas() {
+/** Dibuja las dos páginas del libro con la lección actual (o solo una de ellas). */
+function renderizarPaginas(partes = 'ambas') {
     const clase = currentClaseInteractivaViewing;
     const izquierda = document.getElementById('ciPageLeft');
     const derecha = document.getElementById('ciPageRight');
     const seccion = clase?.secciones?.[currentSectionIndex];
     if (!izquierda || !derecha || !seccion) return;
 
-    izquierda.innerHTML = paginaTeoriaHtml(seccion, currentSectionIndex);
-    derecha.innerHTML = paginaActividadHtml(seccion, currentSectionIndex);
-
-    if (seccion.actividad) {
-        renderizarActividad(seccion.actividad, currentSectionIndex);
+    if (partes !== 'derecha') {
+        izquierda.innerHTML = paginaTeoriaHtml(seccion, currentSectionIndex);
+    }
+    if (partes !== 'izquierda') {
+        derecha.innerHTML = paginaActividadHtml(seccion, currentSectionIndex);
+        if (seccion.actividad) {
+            renderizarActividad(seccion.actividad, currentSectionIndex);
+        }
     }
 
     const cuerpo = document.querySelector('#visorClaseInteractiva .ci-visor-body');
@@ -519,15 +523,94 @@ function actualizarNavegacion() {
     }
 }
 
+const DURACION_PAGINA_MS = 800;
+
+/** Copia visual de una página (sin ids ni interacción) para usarla como cara de la hoja que gira. */
+function copiaDePagina(pagina, clases) {
+    const copia = pagina.cloneNode(true);
+    copia.removeAttribute('id');
+    copia.className = `ci-flip-face ci-page ${clases}`;
+    copia.querySelectorAll('[id]').forEach(elemento => elemento.removeAttribute('id'));
+    copia.querySelectorAll('[name]').forEach(elemento => elemento.removeAttribute('name'));
+    copia.setAttribute('inert', '');
+    copia.setAttribute('aria-hidden', 'true');
+    return copia;
+}
+
+/** Dibuja la página derecha de la lección actual fuera de pantalla y devuelve una copia estática. */
+function instantaneaPaginaDerecha(derecha) {
+    const seccion = currentClaseInteractivaViewing.secciones[currentSectionIndex];
+    const guardados = [...derecha.childNodes];
+    derecha.replaceChildren();
+    derecha.innerHTML = paginaActividadHtml(seccion, currentSectionIndex);
+    if (seccion.actividad) renderizarActividad(seccion.actividad, currentSectionIndex);
+    const copia = copiaDePagina(derecha, 'ci-page-right ci-flip-back');
+    derecha.replaceChildren(...guardados);
+    return copia;
+}
+
 /**
- * Cambia de página con una pequeña animación de "pasar la hoja".
+ * Pasa la hoja: al avanzar, la página derecha gira sobre el lomo y deja ver la nueva teoría;
+ * al retroceder, la izquierda gira hacia la derecha y deja ver la nueva actividad.
  */
-function actualizarVisorClaseInteractiva() {
+function animarPasoDePagina(direccion) {
+    const libro = document.getElementById('ciBook');
+    const izquierda = document.getElementById('ciPageLeft');
+    const derecha = document.getElementById('ciPageRight');
+    const seccion = currentClaseInteractivaViewing.secciones[currentSectionIndex];
+    const hoja = document.createElement('div');
+    hoja.className = `ci-flipper ${direccion > 0 ? 'is-next' : 'is-prev'}`;
+    let alTerminar;
+
+    if (direccion > 0) {
+        const dorso = document.createElement('div');
+        dorso.className = 'ci-flip-face ci-flip-back ci-page ci-page-left';
+        dorso.innerHTML = paginaTeoriaHtml(seccion, currentSectionIndex);
+        const frente = copiaDePagina(derecha, 'ci-page-right ci-flip-front');
+        hoja.append(frente, dorso);
+        libro.appendChild(hoja);
+        renderizarPaginas('derecha');
+        alTerminar = () => renderizarPaginas('izquierda');
+    } else {
+        const dorso = instantaneaPaginaDerecha(derecha);
+        const frente = copiaDePagina(izquierda, 'ci-page-left ci-flip-front');
+        hoja.append(frente, dorso);
+        libro.appendChild(hoja);
+        renderizarPaginas('izquierda');
+        alTerminar = () => renderizarPaginas('derecha');
+    }
+
+    animandoPagina = true;
+    temporizadorPagina = setTimeout(() => {
+        animandoPagina = false;
+        if (!currentClaseInteractivaViewing || !document.getElementById('ciBook')) return;
+        alTerminar();
+        hoja.remove();
+    }, DURACION_PAGINA_MS);
+}
+
+/**
+ * Cambia de página. `direccion` es 1 (siguiente) o -1 (anterior); sin dirección,
+ * en pantallas pequeñas o con "reducir movimiento" se usa una transición simple.
+ */
+function actualizarVisorClaseInteractiva(direccion = 0) {
     const libro = document.getElementById('ciBook');
     if (!currentClaseInteractivaViewing || !libro) return;
 
     actualizarNavegacion();
     clearTimeout(temporizadorPagina);
+    animandoPagina = false;
+    libro.querySelectorAll('.ci-flipper').forEach(hoja => hoja.remove());
+
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        renderizarPaginas();
+        return;
+    }
+    if (direccion && !window.matchMedia('(max-width: 860px)').matches) {
+        animarPasoDePagina(direccion);
+        return;
+    }
+
     libro.classList.remove('is-turning-in');
     libro.classList.add('is-turning-out');
     temporizadorPagina = setTimeout(() => {
@@ -565,6 +648,7 @@ function cerrarVisorClaseInteractiva(guardar = true) {
     }
 
     clearTimeout(temporizadorPagina);
+    animandoPagina = false;
     document.removeEventListener('keydown', manejarTeclasVisor);
     document.getElementById('visorClaseInteractiva')?.remove();
     document.querySelectorAll('.ci-toast').forEach(aviso => aviso.remove());
@@ -583,12 +667,12 @@ function cerrarVisorClaseInteractiva(guardar = true) {
  * Ir a la sección anterior
  */
 async function seccionAnterior() {
-    if (navegando || currentSectionIndex <= 0) return;
+    if (navegando || animandoPagina || currentSectionIndex <= 0) return;
     navegando = true;
     try {
         currentSectionIndex--;
         await guardarProgresoEstudiante();
-        actualizarVisorClaseInteractiva();
+        actualizarVisorClaseInteractiva(-1);
     } finally {
         navegando = false;
     }
@@ -598,14 +682,14 @@ async function seccionAnterior() {
  * Ir a la sección siguiente
  */
 async function seccionSiguiente() {
-    if (navegando || !currentClaseInteractivaViewing) return;
+    if (navegando || animandoPagina || !currentClaseInteractivaViewing) return;
     navegando = true;
     try {
         const clase = currentClaseInteractivaViewing;
         if (currentSectionIndex < clase.secciones.length - 1) {
             currentSectionIndex++;
             await guardarProgresoEstudiante();
-            actualizarVisorClaseInteractiva();
+            actualizarVisorClaseInteractiva(1);
         } else {
             await completarClaseInteractiva();
         }
