@@ -10,6 +10,8 @@ git push origin main
 
 ## Paso 2: Desplegar Backend en Render.com
 
+> **Nota:** las videoconferencias ya no usan este servidor (funcionan con Firestore + Netlify; ver `videoconferencias.md`). Render solo se necesita para el login con JWT y la subida de videos.
+
 ### 2.1 Crear Cuenta
 1. Ve a https://render.com
 2. Regístrate con tu cuenta de GitHub

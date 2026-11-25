@@ -4,6 +4,7 @@ import { getAuth, onAuthStateChanged, reload, sendEmailVerification } from 'http
 import { init as initForos } from './modules/foros-module.js';
 import { init as initProyecto } from './modules/estudio-proyecto.js';
 import { init as initCalculadora } from './modules/calculadora-module.js';
+import { init as initVideoconferencia } from './modules/videoconferencia-estudiante.js';
 import { renderizarCrucigrama, activarCrucigrama } from './modules/crucigrama.js';
 
 function normalizeVisibilityValue(value) {
@@ -57,6 +58,7 @@ try {
     initForos(db);
     initProyecto(db, auth, onAuthStateChanged, reload, sendEmailVerification);
     initCalculadora('calculadora-container');
+    initVideoconferencia(db, auth);
 
     
     console.log('Firebase initialized successfully');

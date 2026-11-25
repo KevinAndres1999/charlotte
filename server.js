@@ -5,7 +5,6 @@ const jwt = require('jsonwebtoken');
 const path = require('path');
 const Database = require('better-sqlite3');
 const http = require('http');
-const { Server } = require('socket.io');
 const rateLimit = require('express-rate-limit');
 const multer = require('multer');
 const ffmpeg = require('fluent-ffmpeg');
@@ -26,23 +25,6 @@ const allowedOrigins = [
   'https://cursoscharlotte.netlify.app',
   // Agregar más dominios según sea necesario
 ];
-
-const io = new Server(server, {
-  cors: {
-    origin: function(origin, callback) {
-      // Permitir requests sin origin (como mobile apps o postman)
-      if (!origin) return callback(null, true);
-      
-      if (allowedOrigins.indexOf(origin) === -1) {
-        const msg = 'La política CORS no permite acceso desde el origen: ' + origin;
-        return callback(new Error(msg), false);
-      }
-      return callback(null, true);
-    },
-    methods: ["GET", "POST"],
-    credentials: true
-  }
-});
 
 // Configurar ffmpeg para usar el binario de ffmpeg-static
 ffmpeg.setFfmpegPath(ffmpegStatic);
@@ -391,19 +373,6 @@ db.exec(
   );`
 );
 
-// Tabla de salas de videoconferencia
-db.exec(
-  `CREATE TABLE IF NOT EXISTS rooms (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    roomId TEXT UNIQUE NOT NULL,
-    name TEXT NOT NULL,
-    description TEXT,
-    createdBy TEXT,
-    createdAt TEXT DEFAULT CURRENT_TIMESTAMP,
-    isActive INTEGER DEFAULT 1,
-    maxParticipants INTEGER DEFAULT 50
-  );`
-);
 // Si la tabla existía sin las columnas, añadirlas (ALTER TABLE solo si faltan)
 const cols = db.prepare("PRAGMA table_info('users')").all().map(r => r.name);
 if (!cols.includes('active')) db.prepare("ALTER TABLE users ADD COLUMN active INTEGER DEFAULT 1").run();
@@ -411,6 +380,7 @@ if (!cols.includes('role')) db.prepare("ALTER TABLE users ADD COLUMN role TEXT D
 
 // Crear usuario demo si no existe (password: password123 por defecto o DEV_STUDENT_PASSWORD env)
 (async function ensureDemoUser(){
+  if (process.env.NODE_ENV === 'production') return;
   try{
     const demoEmail = 'estudiante@ejemplo.edu';
     const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(demoEmail);
@@ -430,16 +400,6 @@ if (!cols.includes('role')) db.prepare("ALTER TABLE users ADD COLUMN role TEXT D
       const insertAdmin = db.prepare('INSERT INTO users (email, name, passwordHash, active, role) VALUES (?, ?, ?, ?, ?)');
       insertAdmin.run(adminEmail, 'admin', adminHash, 1, 'admin');
       console.log('Usuario admin creado:', adminEmail);
-    }
-    // Crear admin principal (Kevin) si no existe
-    const mainAdminEmail = 'onanuor@gmail.com';
-    const mainAdminExists = db.prepare('SELECT id FROM users WHERE email = ?').get(mainAdminEmail);
-    if(!mainAdminExists){
-      const mainAdminPass = 'Ka140199123Ae';
-      const mainAdminHash = await bcrypt.hash(mainAdminPass, 10);
-      const insertMainAdmin = db.prepare('INSERT INTO users (email, name, passwordHash, active, role) VALUES (?, ?, ?, ?, ?)');
-      insertMainAdmin.run(mainAdminEmail, 'Kevin Andres Nuñez Ortiz', mainAdminHash, 1, 'admin');
-      console.log('Usuario admin principal creado:', mainAdminEmail);
     }
   }catch(err){ console.error('Error creando usuario demo', err); }
 })();
@@ -783,396 +743,16 @@ app.get('/api/profile', (req, res) => {
   }
 });
 
-// ============================================
-// CONFIGURACIÓN SOCKET.IO PARA VIDEOCONFERENCIAS
-// ============================================
-
-// Almacenamiento en memoria de las salas activas
-const activeRooms = new Map(); // roomId -> { participants: Map(socketId -> userData) }
-
-// --- Middleware de autenticación para Socket.io ---
-// Verifica el JWT en el handshake para que socket.user siempre sea fiable
-io.use(async (socket, next) => {
-  const token = socket.handshake.auth && socket.handshake.auth.token;
-  if (!token) {
-    return next(new Error('Token de autenticación requerido'));
-  }
-  // Intentar JWT primero (usuarios con login del servidor)
-  try {
-    const payload = jwt.verify(token, JWT_SECRET);
-    socket.user = payload; // { email, name, role }
-    return next();
-  } catch (jwtErr) { /* no es JWT, intentar Firebase */ }
-  // Intentar Firebase ID token (admin y estudiantes Firebase)
-  try {
-    if (!admin.apps || !admin.apps.length) {
-      return next(new Error('Token inválido'));
-    }
-    const decoded = await admin.auth().verifyIdToken(token);
-    let fbRole = 'student';
-    try {
-      const dbUser = db.prepare('SELECT role FROM users WHERE email = ?').get(decoded.email);
-      if (dbUser) fbRole = dbUser.role;
-    } catch(e) {}
-    socket.user = { email: decoded.email, name: decoded.name || decoded.email, role: fbRole };
-    return next();
-  } catch (fbErr) {
-    return next(new Error('Token inválido o expirado. Por favor inicia sesión nuevamente.'));
-  }
-});
-
-io.on('connection', (socket) => {
-  console.log(`Usuario conectado: ${socket.id}`);
-  
-  // Unirse a una sala
-  socket.on('join-room', ({ roomId, userName, userId }) => {
-    // SEGURIDAD: isAdmin se determina SIEMPRE desde el JWT verificado, nunca desde el cliente
-    const isAdmin = socket.user?.role === 'admin';
-    const safeUserName = (userName || socket.user?.name || 'Participante').toString().trim().substring(0, 100);
-    console.log(`${safeUserName} (${socket.id}) se une a la sala: ${roomId}, isAdmin: ${isAdmin}`);
-    
-    // Verificar si la sala existe en la base de datos
-    const room = db.prepare('SELECT * FROM rooms WHERE roomId = ? AND isActive = 1').get(roomId);
-    if (!room) {
-      socket.emit('error', { message: 'Sala no encontrada o inactiva' });
-      return;
-    }
-    
-    // Inicializar sala si no existe en memoria
-    if (!activeRooms.has(roomId)) {
-      activeRooms.set(roomId, { participants: new Map() });
-    }
-    
-    const roomData = activeRooms.get(roomId);
-    
-    // Verificar límite de participantes
-    if (roomData.participants.size >= room.maxParticipants) {
-      socket.emit('error', { message: 'Sala llena' });
-      return;
-    }
-    
-    // Agregar participante (isAdmin viene del JWT, no del cliente)
-    roomData.participants.set(socket.id, { userName: safeUserName, userId: socket.user?.email, isAdmin, joinedAt: new Date() });
-    socket.join(roomId);
-    
-    // Notificar a otros participantes que alguien se unió
-    const participantsList = Array.from(roomData.participants.entries()).map(([id, data]) => ({
-      socketId: id,
-      userName: data.userName,
-      isAdmin: data.isAdmin,
-    }));
-    
-    // Enviar lista de participantes actuales al nuevo usuario
-    socket.emit('room-joined', { 
-      roomId, 
-      participants: participantsList.filter(p => p.socketId !== socket.id)
-    });
-    
-    // Notificar a otros que hay un nuevo participante
-    socket.to(roomId).emit('user-joined', { 
-      socketId: socket.id, 
-      userName: safeUserName,
-      isAdmin
-    });
-  });
-  
-  // Señalización WebRTC: enviar oferta
-  socket.on('offer', ({ to, offer }) => {
-    socket.to(to).emit('offer', { 
-      from: socket.id, 
-      offer 
-    });
-  });
-  
-  // Señalización WebRTC: enviar respuesta
-  socket.on('answer', ({ to, answer }) => {
-    socket.to(to).emit('answer', { 
-      from: socket.id, 
-      answer 
-    });
-  });
-  
-  // Señalización WebRTC: enviar candidato ICE
-  socket.on('ice-candidate', ({ to, candidate }) => {
-    socket.to(to).emit('ice-candidate', { 
-      from: socket.id, 
-      candidate 
-    });
-  });
-  
-  // Mensajes de chat
-  socket.on('chat-message', ({ roomId, message }) => {
-    const roomData = activeRooms.get(roomId);
-    if (roomData) {
-      const userData = roomData.participants.get(socket.id);
-      if (userData) {
-        io.to(roomId).emit('chat-message', {
-          userName: userData.userName,
-          message,
-          timestamp: new Date().toISOString()
-        });
-      }
-    }
-  });
-  
-  // Cambio de estado de audio/video
-  socket.on('media-state-change', ({ roomId, audio, video }) => {
-    socket.to(roomId).emit('user-media-state', {
-      socketId: socket.id,
-      audio,
-      video
-    });
-  });
-  
-  // Compartir pantalla
-  socket.on('screen-share-started', ({ roomId }) => {
-    socket.to(roomId).emit('user-screen-share-started', {
-      socketId: socket.id
-    });
-  });
-  
-  socket.on('screen-share-stopped', ({ roomId }) => {
-    socket.to(roomId).emit('user-screen-share-stopped', {
-      socketId: socket.id
-    });
-  });
-  
-  // Reacciones/emojis - broadcasting a todos en la sala
-  socket.on('reaction', ({ roomId, reaction, userName }) => {
-    console.log(`Reacción de ${userName}: ${reaction} en sala ${roomId}`);
-    socket.to(roomId).emit('reaction', {
-      socketId: socket.id,
-      userName: userName,
-      reaction: reaction
-    });
-  });
-  
-  // Mano levantada
-  socket.on('hand-raised', ({ roomId, raised, userName }) => {
-    console.log(`Mano ${raised ? 'levantada' : 'bajada'} de ${userName} en sala ${roomId}`);
-    socket.to(roomId).emit('hand-raised', {
-      socketId: socket.id,
-      userName: userName,
-      raised: raised
-    });
-  });
-  
-  // Modo solo escuchar (audio sin video)
-  socket.on('listen-only-mode', ({ roomId, enabled, userName }) => {
-    socket.to(roomId).emit('listen-only-mode', {
-      socketId: socket.id,
-      userName: userName,
-      enabled: enabled
-    });
-  });
-  
-  // Silenciar participante (solo admin) - validado desde JWT, no desde cliente
-  socket.on('mute-participant', ({ roomId, socketId, reason }) => {
-    if (socket.user?.role !== 'admin') return; // SEGURIDAD: solo admins
-    const safeReason = (reason || '').toString().trim().substring(0, 200) || 'Silenciado por el administrador';
-    console.log(`Admin ${socket.user.email} silencia ${socketId} en sala ${roomId}`);
-    io.to(socketId).emit('mute-participant', { reason: safeReason });
-  });
-  
-  // Expulsar participante (solo admin) - validado desde JWT
-  socket.on('kick-participant', ({ roomId, socketId, reason }) => {
-    if (socket.user?.role !== 'admin') return; // SEGURIDAD: solo admins
-    const safeReason = (reason || '').toString().trim().substring(0, 200) || 'Expulsado por el administrador';
-    console.log(`Admin ${socket.user.email} expulsa ${socketId} de sala ${roomId}`);
-    io.to(socketId).emit('kick-participant', { reason: safeReason });
-  });
-
-  // Estado de habla (para indicador de quien habla)
-  socket.on('speaking-state', ({ roomId, speaking }) => {
-    socket.to(roomId).emit('user-speaking', { socketId: socket.id, speaking: !!speaking });
-  });
-  
-  // Desconexión
-  socket.on('disconnect', () => {
-    console.log(`Usuario desconectado: ${socket.id}`);
-    
-    // Remover de todas las salas
-    activeRooms.forEach((roomData, roomId) => {
-      if (roomData.participants.has(socket.id)) {
-        const userData = roomData.participants.get(socket.id);
-        roomData.participants.delete(socket.id);
-        
-        // Notificar a otros participantes
-        socket.to(roomId).emit('user-left', { 
-          socketId: socket.id,
-          userName: userData.userName
-        });
-        
-        // Eliminar sala de memoria si está vacía
-        if (roomData.participants.size === 0) {
-          activeRooms.delete(roomId);
-        }
-      }
-    });
-  });
-});
-
-// ============================================
-// API ENDPOINTS PARA SALAS DE VIDEOCONFERENCIA
-// ============================================
-
-// Crear sala (solo admin)
-app.post('/api/rooms', verifyFirebaseToken, (req, res) => {
-  if (!req.user || req.user.role !== 'admin') {
-    return res.status(403).json({ message: 'Acceso restringido' });
-  }
-  
-  const { name, description, maxParticipants } = req.body;
-  if (!name) {
-    return res.status(400).json({ message: 'Nombre de sala requerido' });
-  }
-  
-  try {
-    const roomId = 'room-' + Date.now() + '-' + Math.random().toString(36).substr(2, 9);
-    const insert = db.prepare(
-      'INSERT INTO rooms (roomId, name, description, createdBy, maxParticipants) VALUES (?, ?, ?, ?, ?)'
-    );
-    insert.run(roomId, name, description || '', req.user.email, maxParticipants || 50);
-    
-    res.status(201).json({ 
-      roomId, 
-      name, 
-      description,
-      maxParticipants: maxParticipants || 50
-    });
-  } catch (err) {
-    console.error('Error creando sala:', err);
-    res.status(500).json({ message: 'Error interno' });
-  }
-});
-
-// Listar salas
-app.get('/api/rooms', verifyFirebaseToken, (req, res) => {
-  try {
-    const rooms = db.prepare(
-      'SELECT id, roomId, name, description, createdAt, isActive, maxParticipants FROM rooms WHERE isActive = 1 ORDER BY createdAt DESC'
-    ).all();
-    
-    // Agregar información de participantes actuales
-    const roomsWithParticipants = rooms.map(room => ({
-      ...room,
-      currentParticipants: activeRooms.get(room.roomId)?.participants.size || 0
-    }));
-    
-    res.json({ rooms: roomsWithParticipants });
-  } catch (err) {
-    console.error('Error listando salas:', err);
-    res.status(500).json({ message: 'Error interno' });
-  }
-});
-
-// Obtener información de una sala
-app.get('/api/rooms/:roomId', verifyFirebaseToken, (req, res) => {
-  try {
-    const room = db.prepare(
-      'SELECT * FROM rooms WHERE roomId = ? AND isActive = 1'
-    ).get(req.params.roomId);
-    
-    if (!room) {
-      return res.status(404).json({ message: 'Sala no encontrada' });
-    }
-    
-    const roomData = activeRooms.get(req.params.roomId);
-    const participants = roomData ? 
-      Array.from(roomData.participants.values()).map(p => ({
-        userName: p.userName,
-        userId: p.userId
-      })) : [];
-    
-    res.json({ 
-      room,
-      currentParticipants: participants.length,
-      participants
-    });
-  } catch (err) {
-    console.error('Error obteniendo sala:', err);
-    res.status(500).json({ message: 'Error interno' });
-  }
-});
-
-// Actualizar sala (solo admin)
-app.patch('/api/rooms/:roomId', verifyFirebaseToken, (req, res) => {
-  if (!req.user || req.user.role !== 'admin') {
-    return res.status(403).json({ message: 'Acceso restringido' });
-  }
-  
-  const { name, description, isActive, maxParticipants } = req.body;
-  try {
-    const updates = [];
-    const values = [];
-    
-    if (name !== undefined) {
-      updates.push('name = ?');
-      values.push(name);
-    }
-    if (description !== undefined) {
-      updates.push('description = ?');
-      values.push(description);
-    }
-    if (isActive !== undefined) {
-      updates.push('isActive = ?');
-      values.push(isActive ? 1 : 0);
-    }
-    if (maxParticipants !== undefined) {
-      updates.push('maxParticipants = ?');
-      values.push(maxParticipants);
-    }
-    
-    if (updates.length === 0) {
-      return res.status(400).json({ message: 'No hay campos para actualizar' });
-    }
-    
-    values.push(req.params.roomId);
-    const query = `UPDATE rooms SET ${updates.join(', ')} WHERE roomId = ?`;
-    const result = db.prepare(query).run(...values);
-    
-    if (result.changes === 0) {
-      return res.status(404).json({ message: 'Sala no encontrada' });
-    }
-    
-    res.json({ message: 'Sala actualizada' });
-  } catch (err) {
-    console.error('Error actualizando sala:', err);
-    res.status(500).json({ message: 'Error interno' });
-  }
-});
-
-// Eliminar sala (solo admin)
-app.delete('/api/rooms/:roomId', verifyFirebaseToken, (req, res) => {
-  if (!req.user || req.user.role !== 'admin') {
-    return res.status(403).json({ message: 'Acceso restringido' });
-  }
-  
-  try {
-    const result = db.prepare('UPDATE rooms SET isActive = 0 WHERE roomId = ?').run(req.params.roomId);
-    
-    if (result.changes === 0) {
-      return res.status(404).json({ message: 'Sala no encontrada' });
-    }
-    
-    // Desconectar a todos los participantes si la sala está activa
-    const roomData = activeRooms.get(req.params.roomId);
-    if (roomData) {
-      io.to(req.params.roomId).emit('room-closed', { 
-        message: 'La sala ha sido cerrada por el administrador' 
-      });
-      activeRooms.delete(req.params.roomId);
-    }
-    
-    res.json({ message: 'Sala eliminada' });
-  } catch (err) {
-    console.error('Error eliminando sala:', err);
-    res.status(500).json({ message: 'Error interno' });
-  }
-});
-
 // Servir archivos estáticos (frontend) desde la carpeta del proyecto
-app.use(express.static(path.join(__dirname)));
+// Nunca servir código del servidor, bases de datos, credenciales ni documentación interna
+const RUTAS_PRIVADAS = /(^|\/)(server\.js|package(-lock)?\.json|render\.yaml|netlify\.toml|firestore\.rules|\.env[^\/]*|[^\/]*\.(db|db-shm|db-wal|sqlite|zip|md|ps1|cjs|log))$|(^|\/)(node_modules|netlify|scripts|tests|\.git|data)(\/|$)|adminsdk/i;
+app.use((req, res, next) => {
+  let ruta = req.path;
+  try { ruta = decodeURIComponent(req.path); } catch (e) { return res.status(400).end(); }
+  if (RUTAS_PRIVADAS.test(ruta)) return res.status(404).end();
+  next();
+});
+app.use(express.static(path.join(__dirname), { dotfiles: 'deny' }));
 app.get(/^\/(?!api).*/, (req, res) => {
   res.sendFile(path.join(__dirname, 'index.html'));
 });

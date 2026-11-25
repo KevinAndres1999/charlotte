@@ -1,0 +1,78 @@
+/* Gestión de salas de videoconferencia (panel admin y página de clases en vivo) */
+.vcg { font-family: 'Segoe UI', system-ui, sans-serif; color: #0f172a; }
+.vcg * { box-sizing: border-box; }
+
+.vcg-barra { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.vcg-barra-botones { display: flex; gap: 8px; flex-wrap: wrap; }
+.vcg-resumen { color: #475569; font-size: 15px; }
+.vcg-vivo { color: #16a34a; font-weight: 700; }
+.vcg-vivo i { font-size: 8px; vertical-align: middle; }
+
+.vcg-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 14px; border: 1px solid #cbd5e1; border-radius: 10px; background: #fff; color: #334155; font: 600 14px 'Segoe UI', system-ui, sans-serif; cursor: pointer; transition: background .15s, border-color .15s; }
+.vcg-btn:hover:not(:disabled) { background: #f1f5f9; border-color: #94a3b8; }
+.vcg-btn:disabled { opacity: .55; cursor: not-allowed; }
+.vcg-btn:focus-visible, .vcg input:focus-visible, .vcg select:focus-visible, .vcg textarea:focus-visible { outline: 3px solid rgba(230, 57, 113, .4); outline-offset: 2px; }
+.vcg-primario, .vcg-primario:hover:not(:disabled) { background: linear-gradient(135deg, #e63971, #c42a5c); border-color: transparent; color: #fff; }
+.vcg-peligro, .vcg-peligro:hover:not(:disabled) { background: #dc2626; border-color: transparent; color: #fff; }
+.vcg-peligro-suave { color: #dc2626; border-color: #fecaca; }
+.vcg-peligro-suave:hover:not(:disabled) { background: #fef2f2; border-color: #f87171; }
+
+.vcg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
+.vcg-tarjeta { display: flex; flex-direction: column; gap: 10px; padding: 18px; background: #fff; border: 1px solid #e2e8f0; border-left: 5px solid #94a3b8; border-radius: 14px; box-shadow: 0 2px 8px rgba(15, 23, 42, .06); }
+.vcg-tarjeta.vcg-en-vivo { border-left-color: #16a34a; }
+.vcg-tarjeta.vcg-finalizada { opacity: .75; }
+.vcg-tarjeta h4 { margin: 0; font-size: 17px; color: #0b3460; line-height: 1.3; overflow-wrap: anywhere; }
+.vcg-tarjeta-arriba { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.vcg-estado { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: color-mix(in srgb, var(--estado) 14%, #fff); color: var(--estado); font-size: 12px; font-weight: 700; }
+.vcg-estado i { font-size: 8px; }
+.vcg-cuenta { color: #64748b; font-size: 13px; font-weight: 600; }
+.vcg-desc { margin: 0; color: #64748b; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.vcg-creador { margin: 0; color: #475569; font-size: 13px; }
+.vcg-etiquetas { display: flex; flex-wrap: wrap; gap: 6px; }
+.vcg-etiquetas span { padding: 3px 9px; border-radius: 999px; background: #f1f5f9; color: #475569; font-size: 12px; font-weight: 600; }
+.vcg-botones { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 4px; }
+.vcg-botones .vcg-btn { padding: 8px 11px; font-size: 13px; }
+
+.vcg-vacio { padding: 40px 16px; text-align: center; color: #64748b; background: #f8fafc; border: 2px dashed #e2e8f0; border-radius: 14px; }
+.vcg-vacio i { display: block; margin-bottom: 10px; font-size: 32px; color: #94a3b8; }
+.vcg-vacio h4 { margin: 0 0 6px; color: #0b3460; }
+.vcg-vacio p { margin: 0; }
+.vcg-error { color: #991b1b; background: #fef2f2; border-color: #fecaca; }
+.vcg-error i { color: #dc2626; }
+
+.vcg-capa { position: fixed; inset: 0; z-index: 10050; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(15, 23, 42, .6); }
+.vcg-modal { width: 100%; max-height: 92vh; overflow-y: auto; background: #fff; border-radius: 16px; box-shadow: 0 25px 60px rgba(0, 0, 0, .35); font-family: 'Segoe UI', system-ui, sans-serif; color: #0f172a; }
+.vcg-modal header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 16px 20px; background: #0b3460; color: #fff; border-radius: 16px 16px 0 0; position: sticky; top: 0; }
+.vcg-modal header h3 { margin: 0; font-size: 17px; overflow-wrap: anywhere; }
+.vcg-cerrar { width: 34px; height: 34px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .18); color: #fff; cursor: pointer; flex: 0 0 auto; }
+.vcg-cerrar:hover { background: rgba(255, 255, 255, .3); }
+.vcg-cuerpo { padding: 20px; }
+.vcg-texto { margin: 0 0 18px; line-height: 1.55; color: #334155; overflow-wrap: anywhere; }
+.vcg-acciones { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+
+.vcg-form { display: flex; flex-direction: column; gap: 14px; }
+.vcg-form label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: .04em; }
+.vcg-form label small, .vcg-form legend small { font-weight: 500; text-transform: none; letter-spacing: 0; color: #94a3b8; }
+.vcg-form input:not([type=checkbox]), .vcg-form select, .vcg-form textarea { width: 100%; padding: 10px 12px; border: 2px solid #e2e8f0; border-radius: 10px; font: 15px 'Segoe UI', system-ui, sans-serif; color: #0f172a; background: #fff; text-transform: none; letter-spacing: 0; }
+.vcg-form textarea { resize: vertical; }
+.vcg-form fieldset { border: 2px solid #e2e8f0; border-radius: 10px; padding: 10px 12px; display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.vcg-form legend { padding: 0 6px; font-size: 12px; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: .04em; }
+.vcg-form .vcg-check { flex-direction: row; align-items: center; gap: 7px; font-size: 14px; font-weight: 500; color: #0f172a; text-transform: none; letter-spacing: 0; cursor: pointer; }
+.vcg-dos { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.vcg-error-form { margin: 0; padding: 10px 12px; border-radius: 10px; background: #fef2f2; color: #991b1b; font-weight: 600; font-size: 14px; }
+
+.vcg-tabla-caja { overflow-x: auto; margin-top: 4px; }
+.vcg-tabla { width: 100%; border-collapse: collapse; font-size: 14px; }
+.vcg-tabla th { text-align: left; padding: 9px 10px; background: #f1f5f9; color: #475569; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
+.vcg-tabla td { padding: 10px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+.vcg-tabla small { color: #94a3b8; }
+.vcg-badge { display: inline-block; padding: 1px 8px; border-radius: 999px; background: #dcfce7; color: #166534; font-size: 11px; font-weight: 700; }
+
+.vcg-aviso { position: fixed; left: 50%; bottom: 28px; z-index: 10100; transform: translateX(-50%); max-width: calc(100vw - 32px); padding: 11px 18px; border-radius: 999px; background: #0f172a; color: #fff; font: 600 14px 'Segoe UI', system-ui, sans-serif; box-shadow: 0 8px 24px rgba(0, 0, 0, .3); }
+.vcg-aviso-error { background: #b91c1c; }
+
+@media (max-width: 560px) {
+  .vcg-dos { grid-template-columns: 1fr; }
+  .vcg-acciones { flex-direction: column-reverse; }
+  .vcg-acciones .vcg-btn { width: 100%; }
+}

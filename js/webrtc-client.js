@@ -2,19 +2,44 @@
 // CLIENTE WEBRTC PARA VIDEOCONFERENCIAS
 // ============================================
 
-// Configuración
-const ICE_SERVERS = {
+// Servidores ICE: se piden a una función de Netlify (incluye TURN). Si falla, se usa este respaldo
+// con STUN de Google y el TURN público y gratuito de Open Relay.
+const ICE_RESPALDO = {
   iceServers: [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+    { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
+    { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
+    { urls: 'turns:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' }
   ]
 };
+let ICE_SERVERS = ICE_RESPALDO;
+
+async function cargarServidoresIce() {
+  try {
+    const guardado = JSON.parse(sessionStorage.getItem('vcIce') || 'null');
+    if (guardado && guardado.hasta > Date.now()) {
+      ICE_SERVERS = { iceServers: guardado.iceServers };
+      return;
+    }
+    const token = await _authInfo.user.getIdToken();
+    const respuesta = await fetch('/.netlify/functions/ice-servers', { headers: { Authorization: `Bearer ${token}` } });
+    if (!respuesta.ok) throw new Error('HTTP ' + respuesta.status);
+    const datos = await respuesta.json();
+    if (!Array.isArray(datos.iceServers) || !datos.iceServers.length) throw new Error('respuesta vacía');
+    ICE_SERVERS = { iceServers: datos.iceServers };
+    sessionStorage.setItem('vcIce', JSON.stringify({ iceServers: datos.iceServers, hasta: Date.now() + ((datos.ttl || 600) * 500) }));
+  } catch (err) {
+    console.warn('No se pudieron pedir los servidores TURN; se usa el respaldo público:', err.message);
+    ICE_SERVERS = ICE_RESPALDO;
+  }
+}
 
 // Estado global
 let socket = null;
 let localStream = null;
 let screenStream = null;
 let currentRoomId = null;
+let currentRoomData = null;
 let currentUserName = null;
 let currentUserId = null;
 let peerConnections = new Map(); // socketId -> RTCPeerConnection
@@ -26,6 +51,7 @@ let currentPanel = null;
 let currentLayout = 'grid';  // 'grid' | 'spotlight' | 'admin-only'
 let pinnedVideoId = null;    // 'local' | socketId | null
 let viewOptionsOpen = false;
+let _saliendo = false;
 
 // Race condition fix: esperar a que el stream local esté listo
 let localStreamReady = false;
@@ -49,30 +75,30 @@ let isRecording = false;
 let _recordingCanvas = null;
 let _recordingAudioCtx = null;  // AudioContext para mezclar audio local + remoto
 
-// Información de autenticación (cargada en DOMContentLoaded)
-let _authInfo = { token: null, name: 'Usuario', email: null, role: null };
+// Información del usuario (sesión de Firebase + perfil en Firestore)
+let _authInfo = { user: null, uid: null, name: 'Usuario', email: null, role: null, isStaff: false, perfil: null };
+let _db = null;
 
-// Obtiene el token: primero JWT almacenado, luego Firebase ID token
-async function getAuthToken() {
-  const stored = localStorage.getItem('authToken');
-  if (stored) return stored;
-  try {
-    if (window.firebase && firebase.auth) {
-      const user = firebase.auth().currentUser;
-      if (user) return await user.getIdToken();
-      // Esperar a que cargue el estado de auth
-      return await new Promise((resolve) => {
-        const timeout = setTimeout(() => resolve(null), 5000);
-        const unsub = firebase.auth().onAuthStateChanged(u => {
-          clearTimeout(timeout);
-          unsub();
-          if (u) u.getIdToken().then(resolve).catch(() => resolve(null));
-          else resolve(null);
-        });
-      });
-    }
-  } catch(e) {}
-  return null;
+// Espera a que Firebase Auth restaure la sesión (hasta 8 s)
+function esperarUsuarioFirebase() {
+  return new Promise(resolve => {
+    if (!window.firebase || !firebase.auth) return resolve(null);
+    const actual = firebase.auth().currentUser;
+    if (actual) return resolve(actual);
+    const limite = setTimeout(() => resolve(null), 8000);
+    const baja = firebase.auth().onAuthStateChanged(usuario => {
+      clearTimeout(limite);
+      baja();
+      resolve(usuario);
+    });
+  });
+}
+
+function mostrarErrorPantalla(mensaje) {
+  const caja = document.getElementById('errorContainer');
+  if (caja) caja.innerHTML = `<div class="error-message"><i class="fas fa-circle-exclamation"></i> ${escapeHtml(mensaje)}</div>`;
+  const lista = document.getElementById('roomsList');
+  if (lista) lista.innerHTML = '';
 }
 
 // ============================================
@@ -80,112 +106,378 @@ async function getAuthToken() {
 // ============================================
 
 document.addEventListener('DOMContentLoaded', async () => {
-  // Obtener token (JWT almacenado o Firebase ID token)
-  const token = await getAuthToken();
-  if (!token) {
+  const usuario = await esperarUsuarioFirebase();
+  if (!usuario) {
     window.location.href = '/login.html';
     return;
   }
 
-  // Cachear token y decodificar info del usuario
-  _authInfo.token = token;
+  _db = firebase.firestore();
+  _authInfo.user = usuario;
+  _authInfo.uid = usuario.uid;
+  _authInfo.email = usuario.email || '';
+
+  let perfilDoc;
   try {
-    const payload = JSON.parse(atob(token.split('.')[1]));
-    currentUserName = payload.name || payload.email || 'Usuario';
-    currentUserId = payload.email || payload.sub;
-    _authInfo.name = currentUserName;
-    _authInfo.email = currentUserId;
-    _authInfo.role = payload.role || null;
+    perfilDoc = await _db.collection('users').doc(usuario.uid).get();
   } catch (err) {
-    console.error('Error decodificando token:', err);
-    currentUserName = 'Usuario';
+    console.error('No se pudo leer el perfil:', err);
+    mostrarErrorPantalla('No se pudo cargar tu perfil. Revisa tu conexión e inténtalo de nuevo.');
+    return;
+  }
+  if (!perfilDoc.exists) {
+    mostrarErrorPantalla('Tu cuenta aún no está habilitada para las videoconferencias.');
+    return;
   }
 
-  // Cargar lista de salas
-  await loadRooms();
+  const perfil = perfilDoc.data() || {};
+  _authInfo.perfil = perfil;
+  _authInfo.role = String(perfil.role || perfil.rol || 'student').toLowerCase();
+  _authInfo.isStaff = VideoUtils.esPersonal(_authInfo.role);
+  currentUserName = perfil.name || usuario.displayName || usuario.email || 'Usuario';
+  currentUserId = usuario.email || usuario.uid;
+  _authInfo.name = currentUserName;
 
-  // Inicializar Socket.io
-  initializeSocket();
+  const salaUrl = new URLSearchParams(window.location.search).get('room');
+  if (_authInfo.isStaff && !salaUrl) {
+    document.getElementById('staffTabs').style.display = 'flex';
+  }
+  if (salaUrl) {
+    await abrirLobby(salaUrl);
+  } else {
+    await loadRooms();
+    iniciarActualizacionSalas();
+  }
 });
+
+// Pestañas del personal: entrar a una clase o gestionar sus salas
+let _gestionSalas = null;
+
+function cambiarPestana(pestana) {
+  document.querySelectorAll('#staffTabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === pestana));
+  const gestion = document.getElementById('gestionSalas');
+  const lista = document.getElementById('roomsList');
+  const enGestion = pestana === 'gestion';
+  gestion.style.display = enGestion ? 'block' : 'none';
+  lista.style.display = enGestion ? 'none' : '';
+  if (enGestion) {
+    if (_gestionSalas) _gestionSalas.recargar();
+    else _gestionSalas = VideoGestion.montar(gestion, { db: _db, firebase, auth: firebase.auth() });
+  } else {
+    loadRooms();
+  }
+}
 
 // ============================================
 // GESTIÓN DE SALAS
 // ============================================
 
-async function loadRooms() {
-  const token = _authInfo.token;
+let _temporizadorSalas = null;
+
+function iniciarActualizacionSalas() {
+  clearInterval(_temporizadorSalas);
+  _temporizadorSalas = setInterval(() => {
+    if (document.getElementById('roomSelection').style.display !== 'none' && !document.hidden) loadRooms(true);
+  }, 30000);
+}
+
+async function loadRooms(silencioso = false) {
   const roomsList = document.getElementById('roomsList');
   const errorContainer = document.getElementById('errorContainer');
-  const apiBase = window.APP_CONFIG ? window.APP_CONFIG.API_BASE : '/api';
 
   try {
-    const response = await fetch(`${apiBase}/rooms`, {
-      headers: {
-        'Authorization': `Bearer ${token}`
-      }
+    const instantanea = await _db.collection('videoRooms').where('active', '==', true).get();
+    const salas = [];
+    instantanea.forEach(doc => {
+      const sala = { id: doc.id, ...doc.data() };
+      if (VideoUtils.puedeVerSala(sala, _authInfo.perfil, _authInfo.isStaff) && !VideoUtils.esExpulsado(sala, _authInfo.uid)) salas.push(sala);
     });
 
-    if (!response.ok) {
-      throw new Error('Error cargando salas');
-    }
-
-    const data = await response.json();
-    
-    if (data.rooms.length === 0) {
-      roomsList.innerHTML = '<p style="text-align: center; color: #666;">No hay salas disponibles</p>';
+    if (salas.length === 0) {
+      errorContainer.innerHTML = '';
+      roomsList.innerHTML = `
+        <div class="empty-rooms">
+          <i class="fas fa-video-slash"></i>
+          <h3>No hay clases disponibles ahora</h3>
+          <p>Cuando tu docente cree una sala para tu programa, aparecerá aquí.</p>
+        </div>`;
       return;
     }
 
-    roomsList.innerHTML = data.rooms.map(room => `
-      <div class="room-card" onclick="joinRoom('${room.roomId}', '${escapeHtml(room.name)}')">
-        <h3>${escapeHtml(room.name)}</h3>
-        <p>${escapeHtml(room.description) || 'Sin descripción'}</p>
-        <div class="participants">
-          <i class="fas fa-users"></i> 
-          ${room.currentParticipants} / ${room.maxParticipants} participantes
-        </div>
-      </div>
-    `).join('');
+    const desde = firebase.firestore.Timestamp.fromMillis(Date.now() - VideoUtils.VIGENCIA_PRESENCIA_MS);
+    const conteos = {};
+    await Promise.all(salas.map(async sala => {
+      try {
+        const presentes = await _db.collection('videoRooms').doc(sala.id).collection('participants').where('lastSeen', '>=', desde).get();
+        conteos[sala.id] = presentes.size;
+      } catch (err) {
+        conteos[sala.id] = 0;
+      }
+    }));
 
+    errorContainer.innerHTML = '';
+    roomsList.innerHTML = VideoUtils.ordenarSalas(salas, conteos).map(sala => {
+      const estado = VideoUtils.estadoSala(sala, conteos[sala.id] || 0);
+      const lleno = (conteos[sala.id] || 0) >= (sala.maxParticipants || 50);
+      const detalles = [sala.programa, ...(sala.sedes || []), ...(sala.horarios || [])].filter(Boolean);
+      return `
+        <article class="room-card${estado.codigo === 'vivo' ? ' is-live' : ''}">
+          <div class="room-card-top">
+            <span class="room-status" style="--estado:${estado.color}"><i class="fas fa-circle"></i> ${escapeHtml(estado.etiqueta)}</span>
+            <span class="room-count${lleno ? ' is-full' : ''}"><i class="fas fa-users"></i> ${conteos[sala.id] || 0}/${sala.maxParticipants || 50}</span>
+          </div>
+          <h3>${escapeHtml(sala.name)}</h3>
+          <p>${escapeHtml(sala.description) || 'Sin descripción'}</p>
+          ${sala.createdByName ? `<p class="room-teacher"><i class="fas fa-chalkboard-user"></i> ${escapeHtml(sala.createdByName)}</p>` : ''}
+          <div class="room-tags">${detalles.map(d => `<span>${escapeHtml(d)}</span>`).join('')}</div>
+          <button type="button" class="room-join" ${lleno ? 'disabled' : ''} onclick="abrirLobby('${escapeHtml(sala.id)}')">
+            <i class="fas ${lleno ? 'fa-ban' : 'fa-door-open'}"></i> ${lleno ? 'Sala llena' : 'Entrar a la clase'}
+          </button>
+        </article>`;
+    }).join('');
   } catch (err) {
     console.error('Error cargando salas:', err);
-    errorContainer.innerHTML = `
-      <div class="error-message">
-        Error cargando salas. Por favor, intenta de nuevo.
-      </div>
-    `;
+    if (!silencioso) {
+      errorContainer.innerHTML = '<div class="error-message"><i class="fas fa-circle-exclamation"></i> No se pudieron cargar las salas. Revisa tu conexión e inténtalo de nuevo.</div>';
+    }
   }
 }
 
 function escapeHtml(text) {
-  const div = document.createElement('div');
-  div.textContent = text;
-  return div.innerHTML;
+  return VideoUtils.escapeHtml(text);
 }
 
 // ============================================
-// SOCKET.IO
+// LOBBY: VISTA PREVIA Y DISPOSITIVOS
+// ============================================
+
+let previewStream = null;
+const lobbyEstado = { mic: true, cam: true, tieneMic: false, tieneCam: false };
+
+function mostrarPantalla(id) {
+  ['roomSelection', 'lobby', 'videoConference'].forEach(p => {
+    const el = document.getElementById(p);
+    if (el) el.style.display = p === id ? (p === 'videoConference' ? 'flex' : 'block') : 'none';
+  });
+}
+
+// Pide cámara y micrófono con alternativas: ambos → solo audio → solo video → ninguno
+async function obtenerMedios(dispositivos = {}) {
+  const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+  if (dispositivos.audioId) audio.deviceId = { exact: dispositivos.audioId };
+  const video = { width: { ideal: 1280 }, height: { ideal: 720 } };
+  if (dispositivos.videoId) video.deviceId = { exact: dispositivos.videoId };
+  const intentos = [{ audio, video }, { audio, video: false }, { audio: false, video }];
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return new MediaStream();
+  for (const restricciones of intentos) {
+    try {
+      return await pedirMediosConLimite(restricciones);
+    } catch (err) {
+      console.warn('Medios no disponibles con', Object.keys(restricciones).filter(k => restricciones[k]), err.name);
+      // Si el aviso de permisos sigue sin responderse, no se insiste con más intentos
+      if (err.name === 'TimeoutError') break;
+    }
+  }
+  return new MediaStream();
+}
+
+// Un aviso de permisos sin contestar no debe dejar a nadie fuera de la clase
+function pedirMediosConLimite(restricciones, limiteMs = 20000) {
+  return new Promise((resolve, reject) => {
+    let vencido = false;
+    const reloj = setTimeout(() => {
+      vencido = true;
+      const error = new Error('Tiempo de espera agotado esperando permisos');
+      error.name = 'TimeoutError';
+      reject(error);
+    }, limiteMs);
+    navigator.mediaDevices.getUserMedia(restricciones).then(stream => {
+      clearTimeout(reloj);
+      if (vencido) detenerStream(stream); else resolve(stream);
+    }, error => {
+      clearTimeout(reloj);
+      if (!vencido) reject(error);
+    });
+  });
+}
+
+function detenerStream(stream) {
+  if (stream) stream.getTracks().forEach(track => track.stop());
+}
+
+async function llenarDispositivos() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+  const lista = await navigator.mediaDevices.enumerateDevices();
+  const rellenar = (idSelect, tipo, actual) => {
+    const select = document.getElementById(idSelect);
+    if (!select) return;
+    const items = lista.filter(d => d.kind === tipo);
+    select.innerHTML = items.length
+      ? items.map((d, i) => `<option value="${escapeHtml(d.deviceId)}">${escapeHtml(d.label || (tipo === 'videoinput' ? 'Cámara ' : 'Micrófono ') + (i + 1))}</option>`).join('')
+      : '<option value="">No se detectó ninguno</option>';
+    if (actual) select.value = actual;
+    select.disabled = items.length === 0;
+  };
+  rellenar('lobbyCamSelect', 'videoinput', previewStream?.getVideoTracks()[0]?.getSettings().deviceId);
+  rellenar('lobbyMicSelect', 'audioinput', previewStream?.getAudioTracks()[0]?.getSettings().deviceId);
+}
+
+let _vistaPreviaPendiente = null;
+
+async function iniciarVistaPrevia(dispositivos) {
+  const tarea = _iniciarVistaPrevia(dispositivos);
+  _vistaPreviaPendiente = tarea;
+  const limpiar = () => { if (_vistaPreviaPendiente === tarea) _vistaPreviaPendiente = null; };
+  tarea.then(limpiar, limpiar);
+  return tarea;
+}
+
+async function _iniciarVistaPrevia(dispositivos) {
+  detenerStream(previewStream);
+  previewStream = await obtenerMedios(dispositivos);
+  lobbyEstado.tieneCam = previewStream.getVideoTracks().length > 0;
+  lobbyEstado.tieneMic = previewStream.getAudioTracks().length > 0;
+  const video = document.getElementById('lobbyVideo');
+  if (video) video.srcObject = previewStream;
+  actualizarLobbyControles();
+  await llenarDispositivos();
+  const aviso = document.getElementById('lobbyAviso');
+  if (aviso) {
+    const faltan = [];
+    if (!lobbyEstado.tieneCam) faltan.push('la cámara');
+    if (!lobbyEstado.tieneMic) faltan.push('el micrófono');
+    aviso.style.display = faltan.length ? 'flex' : 'none';
+    aviso.querySelector('span').textContent = faltan.length
+      ? `No pudimos usar ${faltan.join(' ni ')}. Revisa los permisos del navegador; igual puedes entrar y ver la clase.`
+      : '';
+  }
+}
+
+function actualizarLobbyControles() {
+  const cam = document.getElementById('lobbyCamBtn');
+  const mic = document.getElementById('lobbyMicBtn');
+  if (cam) {
+    cam.disabled = !lobbyEstado.tieneCam;
+    cam.classList.toggle('off', !lobbyEstado.cam || !lobbyEstado.tieneCam);
+    cam.innerHTML = `<i class="fas ${lobbyEstado.cam && lobbyEstado.tieneCam ? 'fa-video' : 'fa-video-slash'}"></i>`;
+    cam.title = lobbyEstado.cam ? 'Apagar cámara' : 'Encender cámara';
+  }
+  if (mic) {
+    mic.disabled = !lobbyEstado.tieneMic;
+    mic.classList.toggle('off', !lobbyEstado.mic || !lobbyEstado.tieneMic);
+    mic.innerHTML = `<i class="fas ${lobbyEstado.mic && lobbyEstado.tieneMic ? 'fa-microphone' : 'fa-microphone-slash'}"></i>`;
+    mic.title = lobbyEstado.mic ? 'Silenciar micrófono' : 'Activar micrófono';
+  }
+  if (previewStream) {
+    previewStream.getVideoTracks().forEach(t => { t.enabled = lobbyEstado.cam; });
+    previewStream.getAudioTracks().forEach(t => { t.enabled = lobbyEstado.mic; });
+  }
+  const marco = document.getElementById('lobbyPreviewFrame');
+  if (marco) marco.classList.toggle('cam-off', !lobbyEstado.cam || !lobbyEstado.tieneCam);
+}
+
+function lobbyToggleCam() { lobbyEstado.cam = !lobbyEstado.cam; actualizarLobbyControles(); }
+function lobbyToggleMic() { lobbyEstado.mic = !lobbyEstado.mic; actualizarLobbyControles(); }
+
+async function lobbyCambiarDispositivo() {
+  await iniciarVistaPrevia({
+    videoId: document.getElementById('lobbyCamSelect')?.value || undefined,
+    audioId: document.getElementById('lobbyMicSelect')?.value || undefined
+  });
+}
+
+async function abrirLobby(roomId) {
+  let doc;
+  try {
+    doc = await _db.collection('videoRooms').doc(roomId).get();
+  } catch (err) {
+    mostrarErrorPantalla('No se pudo abrir la sala. Revisa tu conexión e inténtalo de nuevo.');
+    return;
+  }
+  const sala = doc.exists ? { id: doc.id, ...doc.data() } : null;
+  if (!sala || sala.active === false || sala.status === 'ended') {
+    mostrarPantalla('roomSelection');
+    mostrarErrorPantalla('Esta clase ya terminó o la sala no existe.');
+    return;
+  }
+  if (VideoUtils.esExpulsado(sala, _authInfo.uid)) {
+    mostrarPantalla('roomSelection');
+    mostrarErrorPantalla('No puedes volver a entrar a esta sala.');
+    return;
+  }
+  if (!VideoUtils.puedeVerSala(sala, _authInfo.perfil, _authInfo.isStaff)) {
+    mostrarPantalla('roomSelection');
+    mostrarErrorPantalla('Esta sala es para otro programa, sede u horario.');
+    return;
+  }
+
+  currentRoomId = roomId;
+  currentRoomData = sala;
+  const estado = VideoUtils.estadoSala(sala, 0);
+  document.getElementById('lobbyTitle').textContent = sala.name;
+  document.getElementById('lobbyMeta').textContent = [sala.description, sala.createdByName ? 'Docente: ' + sala.createdByName : '', estado.codigo === 'proxima' || estado.codigo === 'hoy' ? estado.etiqueta : ''].filter(Boolean).join(' · ');
+  document.getElementById('lobbyName').textContent = currentUserName;
+  lobbyEstado.mic = true;
+  lobbyEstado.cam = true;
+  mostrarPantalla('lobby');
+  await iniciarVistaPrevia();
+}
+
+function lobbyVolver() {
+  detenerStream(previewStream);
+  previewStream = null;
+  currentRoomId = null;
+  currentRoomData = null;
+  if (new URLSearchParams(window.location.search).get('room')) {
+    window.location.href = 'videoconferencia.html';
+    return;
+  }
+  mostrarPantalla('roomSelection');
+  loadRooms();
+}
+
+async function confirmarEntrada() {
+  const boton = document.getElementById('lobbyJoinBtn');
+  const restaurar = () => { if (boton) { boton.disabled = false; boton.innerHTML = '<i class="fas fa-door-open"></i> Unirme ahora'; } };
+  if (boton) { boton.disabled = true; boton.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Conectando...'; }
+
+  // Capacidad de la sala (el personal siempre puede entrar)
+  if (!_authInfo.isStaff && currentRoomData) {
+    try {
+      const desde = firebase.firestore.Timestamp.fromMillis(Date.now() - VideoUtils.VIGENCIA_PRESENCIA_MS);
+      const presentes = await _db.collection('videoRooms').doc(currentRoomId).collection('participants').where('lastSeen', '>=', desde).get();
+      if (presentes.size >= (currentRoomData.maxParticipants || 12)) {
+        restaurar();
+        alert('La sala está llena. Inténtalo de nuevo en unos minutos.');
+        return;
+      }
+    } catch (err) {
+      console.warn('No se pudo comprobar la capacidad:', err.code);
+    }
+  }
+
+  await cargarServidoresIce();
+  await joinRoom(currentRoomId, currentRoomData ? currentRoomData.name : 'Sala');
+  restaurar();
+}
+
+// ============================================
+// SEÑALIZACIÓN (Firestore)
 // ============================================
 
 function initializeSocket() {
-  const backendURL = window.APP_CONFIG ? window.APP_CONFIG.BACKEND_URL : window.location.origin;
-  
-  socket = io(backendURL, {
-    auth: {
-      token: _authInfo.token
-    },
-    transports: ['websocket', 'polling'],
-    reconnection: true,
-    reconnectionDelay: 1000,
-    reconnectionAttempts: 5
+  socket = CharlotteSignaling.crear({
+    db: _db,
+    roomId: currentRoomId,
+    usuario: { uid: _authInfo.uid, name: currentUserName, email: _authInfo.email, isStaff: _authInfo.isStaff }
   });
 
   socket.on('connect', () => {
-    console.log('Conectado al servidor Socket.io');
+    console.log('Conectado a la sala');
   });
 
   socket.on('disconnect', () => {
-    console.log('Desconectado del servidor Socket.io');
+    console.log('Desconectado de la sala');
   });
 
   socket.on('room-joined', async ({ roomId, participants: existingParticipants }) => {
@@ -193,19 +485,16 @@ function initializeSocket() {
 
     // Poblar el Map de participantes con los que ya están en la sala
     existingParticipants.forEach(p => {
-      participants.set(p.socketId, { userName: p.userName, isAdmin: p.isAdmin || false, isMuted: false });
+      participants.set(p.socketId, { userName: p.userName, isAdmin: p.isAdmin || false, isMuted: p.audio === false, handRaised: !!p.hand });
+      if (p.recording) _recordingBy.add(p.socketId);
     });
+    actualizarAvisoGrabacion();
 
     // Mostrar interfaz de videoconferencia
-    document.getElementById('roomSelection').style.display = 'none';
-    document.getElementById('videoConference').style.display = 'flex';
-
-    // Mostrar el nombre de sala si vino por parámetro URL
-    const urlParams = new URLSearchParams(window.location.search);
-    const roomNameFromUrl = urlParams.get('roomName');
-    if (roomNameFromUrl) {
-      document.getElementById('roomName').textContent = decodeURIComponent(roomNameFromUrl);
-    }
+    mostrarPantalla('videoConference');
+    document.getElementById('roomName').textContent = currentRoomData ? currentRoomData.name : 'Sala de videoconferencia';
+    configurarControlesPorRol();
+    updateParticipantCount();
 
     // Iniciar stream local
     await startLocalStream();
@@ -214,13 +503,15 @@ function initializeSocket() {
     for (const participant of existingParticipants) {
       await createPeerConnection(participant.socketId, true);
     }
+    updateParticipantsList();
   });
 
-  socket.on('user-joined', async ({ socketId, userName, isAdmin }) => {
+  socket.on('user-joined', async ({ socketId, userName, isAdmin, audio, hand }) => {
     console.log('Nuevo usuario:', userName, socketId);
-    participants.set(socketId, { userName, isAdmin: !!isAdmin, isMuted: false });
+    participants.set(socketId, { userName, isAdmin: !!isAdmin, isMuted: audio === false, handRaised: !!hand });
     await createPeerConnection(socketId, false);
     updateParticipantCount();
+    updateParticipantsList();
     showNotification(`${userName} se unió a la sala`);
     if (navigator.vibrate) navigator.vibrate(50);
   });
@@ -228,34 +519,61 @@ function initializeSocket() {
   socket.on('user-left', ({ socketId, userName }) => {
     console.log('Usuario salió:', userName, socketId);
     participants.delete(socketId);
+    _recordingBy.delete(socketId);
+    actualizarAvisoGrabacion();
     removePeerConnection(socketId);
     updateParticipantCount();
-    showNotification(`${userName} salió de la sala`);
+    updateParticipantsList();
+    showNotification(`${userName || 'Un participante'} salió de la sala`);
   });
 
+  // Negociación "perfecta": tolera ofertas simultáneas, reinicios de ICE y nuevas pistas (p. ej. pantalla)
   socket.on('offer', async ({ from, offer }) => {
-    console.log('Oferta recibida de:', from);
-    const pc = peerConnections.get(from);
-    if (pc) {
-      await pc.setRemoteDescription(new RTCSessionDescription(offer));
-      const answer = await pc.createAnswer();
-      await pc.setLocalDescription(answer);
-      socket.emit('answer', { to: from, answer });
+    const pc = (await obtenerPeer(from)) || (await createPeerConnection(from, false));
+    const estado = _negociacion.get(from);
+    if (!pc || !estado) return;
+    const listoParaOferta = !estado.creandoOferta && (pc.signalingState === 'stable' || estado.aplicandoRespuesta);
+    estado.ignorarOferta = !estado.cortes && !listoParaOferta;
+    if (estado.ignorarOferta) return;
+    try {
+      await pc.setRemoteDescription(offer);
+      await vaciarCandidatosPendientes(from, pc);
+      await pc.setLocalDescription();
+      socket.emit('answer', { to: from, answer: pc.localDescription.toJSON() });
+    } catch (err) {
+      console.warn('No se pudo procesar la oferta de', from, err);
     }
   });
 
   socket.on('answer', async ({ from, answer }) => {
-    console.log('Respuesta recibida de:', from);
-    const pc = peerConnections.get(from);
-    if (pc) {
-      await pc.setRemoteDescription(new RTCSessionDescription(answer));
+    const pc = await obtenerPeer(from);
+    const estado = _negociacion.get(from);
+    if (!pc || !estado) return;
+    try {
+      estado.aplicandoRespuesta = true;
+      await pc.setRemoteDescription(answer);
+      await vaciarCandidatosPendientes(from, pc);
+    } catch (err) {
+      console.warn('No se pudo procesar la respuesta de', from, err);
+    } finally {
+      estado.aplicandoRespuesta = false;
     }
   });
 
   socket.on('ice-candidate', async ({ from, candidate }) => {
-    const pc = peerConnections.get(from);
-    if (pc && candidate) {
-      await pc.addIceCandidate(new RTCIceCandidate(candidate));
+    if (!candidate) return;
+    const pc = await obtenerPeer(from);
+    if (!pc) return;
+    if (!pc.remoteDescription) {
+      if (!_candidatosPendientes.has(from)) _candidatosPendientes.set(from, []);
+      _candidatosPendientes.get(from).push(candidate);
+      return;
+    }
+    try {
+      await pc.addIceCandidate(candidate);
+    } catch (err) {
+      const estado = _negociacion.get(from);
+      if (!estado || !estado.ignorarOferta) console.warn('Candidato ICE rechazado:', err.message);
     }
   });
 
@@ -264,7 +582,10 @@ function initializeSocket() {
   });
 
   socket.on('user-media-state', ({ socketId, audio, video }) => {
+    const datos = participants.get(socketId);
+    if (datos) datos.isMuted = audio === false;
     updateUserMediaState(socketId, audio, video);
+    updateParticipantsList();
   });
 
   socket.on('room-closed', ({ message }) => {
@@ -276,8 +597,10 @@ function initializeSocket() {
   
   // Mano levantada
   socket.on('hand-raised', ({ socketId, userName, raised }) => {
+    const datos = participants.get(socketId);
+    if (datos) datos.handRaised = raised;
     showHandRaisedNotification(userName, raised);
-    updateParticipantHandStatus(socketId, raised);
+    updateParticipantsList();
   });
   
   // Reacciones
@@ -290,13 +613,26 @@ function initializeSocket() {
     updateUserListenOnlyMode(socketId, enabled);
     showNotification(`${userName} está en modo solo escuchar`);
   });
-  
-  // Notificación de nueva sala (para estudiantes)
-  socket.on('new-room-available', ({ roomName, roomId }) => {
-    showNotification(`Nueva sala disponible: ${roomName}`);
+
+  // Compartir pantalla: se enfoca automáticamente a quien comparte
+  socket.on('user-screen-share-started', ({ socketId }) => {
+    const datos = participants.get(socketId);
+    showNotification(`${datos ? datos.userName : 'Un participante'} está compartiendo su pantalla`);
+    if (currentLayout === 'grid') pinVideoById(socketId);
+  });
+
+  socket.on('user-screen-share-stopped', ({ socketId }) => {
+    if (currentLayout === 'spotlight' && pinnedVideoId === socketId) setLayoutMode('grid');
+  });
+
+  // Aviso de grabación para todos los participantes
+  socket.on('recording-state', ({ socketId, userName, recording }) => {
+    if (recording) _recordingBy.add(socketId); else _recordingBy.delete(socketId);
+    actualizarAvisoGrabacion();
+    showNotification(recording ? `🔴 ${userName} inició la grabación de la clase` : '⏹️ Se detuvo la grabación');
   });
   
-  // Control del admin: silenciar participante (el servidor envía solo a este socket)
+  // Control del docente: silenciar participante (solo a este participante)
   socket.on('mute-participant', ({ reason }) => {
     isAudioMuted = true;
     if (localStream) {
@@ -309,29 +645,24 @@ function initializeSocket() {
     }
     const localAudioIcon = document.getElementById('local-audio-icon');
     if (localAudioIcon) localAudioIcon.className = 'fas fa-microphone-slash audio-muted';
-    showNotification(`🔇 Has sido silenciado: ${reason || 'por el administrador'}`);
+    socket.emit('media-state-change', { roomId: currentRoomId, audio: false, video: !isVideoOff });
+    showNotification(`🔇 Te silenciaron: ${reason || 'por el docente'}`);
   });
   
-  // Control del admin: expulsar participante
+  // Control del docente: expulsar participante
   socket.on('kick-participant', ({ reason }) => {
-    alert(`Has sido expulsado de la sala: ${reason || 'Expulsado por el administrador'}`);
+    if (_saliendo) return;
+    alert(`Fuiste retirado de la sala: ${reason || 'por el docente'}`);
     leaveRoom();
   });
 
-  // Estado de habla: indicador en tiempo real de quién habla
-  socket.on('user-speaking', ({ socketId, speaking }) => {
-    const wrapper = document.getElementById(`video-${socketId}`);
-    if (wrapper) {
-      wrapper.style.boxShadow = speaking
-        ? '0 0 0 3px #4CAF50, 0 4px 15px rgba(76,175,80,0.4)'
-        : '';
-      wrapper.style.transition = 'box-shadow 0.2s ease';
-    }
-  });
-
-  // Error del servidor
+  // Error de la sala (sin permiso, sala llena, sin conexión...)
   socket.on('error', ({ message }) => {
     showNotification('Error: ' + message);
+    if (!socket.connected) {
+      alert(message);
+      lobbyVolver();
+    }
   });
 }
 
@@ -339,7 +670,38 @@ function initializeSocket() {
 // WEBRTC - PEER CONNECTIONS
 // ============================================
 
-async function createPeerConnection(socketId, isInitiator) {
+const _negociacion = new Map();        // socketId -> { polite, creandoOferta, ignorarOferta, aplicandoRespuesta, cortes }
+const _candidatosPendientes = new Map(); // socketId -> candidatos recibidos antes de la descripción remota
+const _peersEnCreacion = new Map();    // socketId -> Promise<RTCPeerConnection>
+const _recordingBy = new Set();
+
+function obtenerPeer(socketId) {
+  return Promise.resolve(peerConnections.get(socketId) || _peersEnCreacion.get(socketId) || null);
+}
+
+async function vaciarCandidatosPendientes(socketId, pc) {
+  const lista = _candidatosPendientes.get(socketId) || [];
+  _candidatosPendientes.delete(socketId);
+  for (const candidato of lista) {
+    try { await pc.addIceCandidate(candidato); } catch (err) { console.warn('Candidato ICE descartado:', err.message); }
+  }
+}
+
+function createPeerConnection(socketId, isInitiator) {
+  if (peerConnections.has(socketId)) return Promise.resolve(peerConnections.get(socketId));
+  if (_peersEnCreacion.has(socketId)) return _peersEnCreacion.get(socketId);
+  const promesa = _crearPeer(socketId, isInitiator).finally(() => _peersEnCreacion.delete(socketId));
+  _peersEnCreacion.set(socketId, promesa);
+  return promesa;
+}
+
+// Pista de video que se envía a los demás: la pantalla si se está compartiendo, si no la cámara
+function pistaDeVideoSaliente() {
+  if (isScreenSharing && screenStream) return screenStream.getVideoTracks()[0] || null;
+  return localStream ? localStream.getVideoTracks()[0] || null : null;
+}
+
+async function _crearPeer(socketId, isInitiator) {
   console.log('Creando conexión peer:', socketId, 'Iniciador:', isInitiator);
 
   // Esperar que el stream local esté disponible (fix race condition)
@@ -347,13 +709,14 @@ async function createPeerConnection(socketId, isInitiator) {
 
   const pc = new RTCPeerConnection(ICE_SERVERS);
   peerConnections.set(socketId, pc);
+  const estado = { polite: !isInitiator, creandoOferta: false, ignorarOferta: false, aplicandoRespuesta: false, cortes: !isInitiator, intentosIce: 0 };
+  _negociacion.set(socketId, estado);
 
-  // Agregar tracks locales
-  if (localStream) {
-    localStream.getTracks().forEach(track => {
-      pc.addTrack(track, localStream);
-    });
-  }
+  // Agregar pistas locales; si falta cámara o micrófono, igual se reciben los del otro participante
+  const audio = localStream ? localStream.getAudioTracks()[0] : null;
+  const video = pistaDeVideoSaliente();
+  if (audio) pc.addTrack(audio, localStream); else pc.addTransceiver('audio', { direction: 'recvonly' });
+  if (video) pc.addTrack(video, localStream); else pc.addTransceiver('video', { direction: 'recvonly' });
 
   // Manejar ICE candidates
   pc.onicecandidate = (event) => {
@@ -368,42 +731,56 @@ async function createPeerConnection(socketId, isInitiator) {
   // Manejar tracks remotos
   pc.ontrack = (event) => {
     console.log('Track remoto recibido de:', socketId);
-    const remoteStream = event.streams[0];
+    const remoteStream = event.streams[0] || new MediaStream([event.track]);
     addRemoteVideo(socketId, remoteStream);
   };
 
-  // Manejar cambios de conexión (incluyendo 'disconnected' temporal)
-  let _disconnectTimer = null;
+  // Quien entra envía la primera oferta; después cualquiera puede renegociar (pantalla, reinicio de ICE)
+  pc.onnegotiationneeded = async () => {
+    if (!isInitiator && !pc.remoteDescription) return;
+    try {
+      estado.creandoOferta = true;
+      await pc.setLocalDescription();
+      socket.emit('offer', { to: socketId, offer: pc.localDescription.toJSON() });
+    } catch (err) {
+      console.warn('No se pudo crear la oferta para', socketId, err);
+    } finally {
+      estado.creandoOferta = false;
+    }
+  };
+
+  // Recuperación ante caídas de red: se reinicia ICE antes de dar por perdida la conexión
+  let temporizadorCaida = null;
+  const recuperar = () => {
+    clearTimeout(temporizadorCaida);
+    temporizadorCaida = setTimeout(() => {
+      if (pc.connectionState === 'connected' || pc.connectionState === 'closed') return;
+      if (estado.intentosIce < 3 && participants.has(socketId)) {
+        estado.intentosIce++;
+        console.log('Reiniciando ICE con', socketId, 'intento', estado.intentosIce);
+        pc.restartIce();
+        recuperar();
+      } else {
+        removePeerConnection(socketId);
+        showNotification('Se perdió la conexión con un participante');
+      }
+    }, 6000);
+  };
+
   pc.onconnectionstatechange = () => {
     const state = pc.connectionState;
     console.log('Estado de conexión con', socketId, ':', state);
-    if (state === 'failed' || state === 'closed') {
-      clearTimeout(_disconnectTimer);
-      removePeerConnection(socketId);
-    } else if (state === 'disconnected') {
-      // Puede recuperarse solo en ~5s; esperamos antes de limpiar
-      _disconnectTimer = setTimeout(() => {
-        if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
-          removePeerConnection(socketId);
-        }
-      }, 5000);
+    if (state === 'closed') {
+      clearTimeout(temporizadorCaida);
+    } else if (state === 'disconnected' || state === 'failed') {
+      recuperar();
     } else if (state === 'connected') {
-      clearTimeout(_disconnectTimer);
+      clearTimeout(temporizadorCaida);
+      estado.intentosIce = 0;
       // Iniciar monitoreo de calidad si no estaba activo
       if (!_qualityInterval) _startQualityMonitoring();
     }
   };
-
-  // Si somos iniciadores, crear oferta
-  if (isInitiator) {
-    try {
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      socket.emit('offer', { to: socketId, offer });
-    } catch (err) {
-      console.error('Error creando oferta:', err);
-    }
-  }
 
   return pc;
 }
@@ -411,9 +788,14 @@ async function createPeerConnection(socketId, isInitiator) {
 function removePeerConnection(socketId) {
   const pc = peerConnections.get(socketId);
   if (pc) {
+    pc.onconnectionstatechange = null;
+    pc.onnegotiationneeded = null;
     pc.close();
     peerConnections.delete(socketId);
   }
+  _negociacion.delete(socketId);
+  _candidatosPendientes.delete(socketId);
+  detenerAnalisisVoz(socketId);
   // Si el video que se va era el enfocado, volver a modo cuadrícula
   if (currentLayout !== 'grid' && pinnedVideoId === socketId) {
     setLayoutMode('grid');
@@ -426,46 +808,67 @@ function removePeerConnection(socketId) {
 // ============================================
 
 async function startLocalStream() {
-  try {
-    localStream = await navigator.mediaDevices.getUserMedia({
-      video: {
-        width: { ideal: 1280 },
-        height: { ideal: 720 }
-      },
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true
-      }
-    });
-
-    // Marcar stream como listo y resolver esperas pendientes (fix race condition)
-    localStreamReady = true;
-    _localStreamWaiters.forEach(resolve => resolve());
-    _localStreamWaiters = [];
-
-    // Agregar video local a la interfaz
-    addLocalVideo(localStream);
-
-    // Agregar tracks a todas las conexiones existentes
-    await Promise.all([...peerConnections.values()].map(async pc => {
-      for (const track of localStream.getTracks()) {
-        const sender = pc.getSenders().find(s => s.track?.kind === track.kind);
-        if (sender) {
-          await sender.replaceTrack(track).catch(() => {});
-        } else {
-          pc.addTrack(track, localStream);
-        }
-      }
-    }));
-
-    // Iniciar detección de nivel de audio (indicador de quien habla)
-    setupAudioLevelDetection(localStream);
-
-  } catch (err) {
-    console.error('Error accediendo a medios:', err);
-    alert('No se pudo acceder a la cámara o micrófono. Por favor, verifica los permisos.');
+  // Se reutiliza la vista previa del lobby (ya con los permisos y dispositivos elegidos)
+  if (!localStream) {
+    if (_vistaPreviaPendiente) await _vistaPreviaPendiente.catch(() => {});
+    localStream = previewStream || await obtenerMedios();
+    previewStream = null;
   }
+
+  isAudioMuted = localStream.getAudioTracks().length > 0 && !localStream.getAudioTracks()[0].enabled;
+  isVideoOff = localStream.getVideoTracks().length > 0 && !localStream.getVideoTracks()[0].enabled;
+
+  // Marcar stream como listo y resolver esperas pendientes (fix race condition)
+  localStreamReady = true;
+  _localStreamWaiters.forEach(resolve => resolve());
+  _localStreamWaiters = [];
+
+  // Agregar video local a la interfaz
+  addLocalVideo(localStream);
+  sincronizarBotonesMedios();
+  socket.emit('media-state-change', { roomId: currentRoomId, audio: !isAudioMuted, video: !isVideoOff });
+
+  // Iniciar detección de nivel de audio (indicador de quien habla)
+  if (localStream.getAudioTracks().length) setupAudioLevelDetection(localStream);
+}
+
+function sincronizarBotonesMedios() {
+  const muteBtn = document.getElementById('muteBtn');
+  const videoBtn = document.getElementById('videoBtn');
+  const tieneMic = localStream && localStream.getAudioTracks().length > 0;
+  const tieneCam = localStream && localStream.getVideoTracks().length > 0;
+  if (muteBtn) {
+    muteBtn.disabled = !tieneMic;
+    muteBtn.classList.toggle('muted', isAudioMuted || !tieneMic);
+    muteBtn.querySelector('i').className = (isAudioMuted || !tieneMic) ? 'fas fa-microphone-slash' : 'fas fa-microphone';
+  }
+  if (videoBtn) {
+    videoBtn.disabled = !tieneCam;
+    videoBtn.classList.toggle('off', isVideoOff || !tieneCam);
+    videoBtn.querySelector('i').className = (isVideoOff || !tieneCam) ? 'fas fa-video-slash' : 'fas fa-video';
+  }
+  const icono = document.getElementById('local-audio-icon');
+  if (icono) icono.className = (isAudioMuted || !tieneMic) ? 'fas fa-microphone-slash audio-muted' : 'fas fa-microphone';
+}
+
+// El docente ve controles de moderación; los estudiantes no ven grabar ni terminar
+function configurarControlesPorRol() {
+  const grabar = document.getElementById('recordBtn');
+  const terminar = document.getElementById('endBtn');
+  if (grabar) grabar.style.display = _authInfo.isStaff ? '' : 'none';
+  if (terminar) terminar.style.display = _authInfo.isStaff ? '' : 'none';
+}
+
+function actualizarAvisoGrabacion() {
+  const aviso = document.getElementById('recordingBanner');
+  if (aviso) aviso.style.display = (_recordingBy.size > 0 || isRecording) ? 'flex' : 'none';
+}
+
+async function endClass() {
+  if (!_authInfo.isStaff) return;
+  if (!confirm('¿Terminar la clase para todos? Los participantes serán desconectados.')) return;
+  await Promise.race([socket.emit('end-class', {}), new Promise(r => setTimeout(r, 3000))]);
+  leaveRoom();
 }
 
 // ============================================
@@ -489,7 +892,7 @@ function addLocalVideo(stream) {
   label.className = 'video-label';
   label.innerHTML = `
     <i class="fas fa-microphone" id="local-audio-icon"></i>
-    <span>${currentUserName} (Tú)</span>
+    <span>${escapeHtml(currentUserName)} (Tú)</span>
   `;
   
   // Botón para enfocar (spotlight)
@@ -554,6 +957,7 @@ function addRemoteVideo(socketId, stream) {
     wrapper.appendChild(label);
     wrapper.appendChild(qualityBadge);
     wrapper.appendChild(pinOverlay);
+    iniciarAnalisisVoz(socketId, stream);
     
     // Doble toque para enfocar en móvil
     let lastTap = 0;
@@ -607,12 +1011,11 @@ async function joinRoom(roomId, roomName) {
   currentRoomId = roomId;
   document.getElementById('roomName').textContent = roomName;
 
-  socket.emit('join-room', {
-    roomId,
-    userName: currentUserName,
-    userId: currentUserId,
-    isAdmin: typeof window.isUserAdmin !== 'undefined' && window.isUserAdmin
-  });
+  // Nueva señalización para esta sala (si quedó una anterior, se cierra)
+  if (socket) { try { socket.disconnect(); } catch (e) { /* ya cerrada */ } }
+  _saliendo = false;
+  initializeSocket();
+  await socket.emit('join-room', {});
 }
 
 function toggleMute() {
@@ -622,19 +1025,7 @@ function toggleMute() {
   if (audioTrack) {
     audioTrack.enabled = !audioTrack.enabled;
     isAudioMuted = !audioTrack.enabled;
-
-    const btn = document.getElementById('muteBtn');
-    const icon = btn.querySelector('i');
-    
-    if (isAudioMuted) {
-      btn.classList.add('muted');
-      icon.className = 'fas fa-microphone-slash';
-      document.getElementById('local-audio-icon').className = 'fas fa-microphone-slash audio-muted';
-    } else {
-      btn.classList.remove('muted');
-      icon.className = 'fas fa-microphone';
-      document.getElementById('local-audio-icon').className = 'fas fa-microphone';
-    }
+    sincronizarBotonesMedios();
 
     // Notificar a otros participantes
     socket.emit('media-state-change', {
@@ -652,17 +1043,7 @@ function toggleVideo() {
   if (videoTrack) {
     videoTrack.enabled = !videoTrack.enabled;
     isVideoOff = !videoTrack.enabled;
-
-    const btn = document.getElementById('videoBtn');
-    const icon = btn.querySelector('i');
-    
-    if (isVideoOff) {
-      btn.classList.add('off');
-      icon.className = 'fas fa-video-slash';
-    } else {
-      btn.classList.remove('off');
-      icon.className = 'fas fa-video';
-    }
+    sincronizarBotonesMedios();
 
     // Notificar a otros participantes
     socket.emit('media-state-change', {
@@ -673,8 +1054,30 @@ function toggleVideo() {
   }
 }
 
+// Reemplaza (o agrega) la pista de video enviada a cada participante. Si el otro lado no tenía
+// emisor de video, se activa uno nuevo y la negociación se hace sola (onnegotiationneeded).
+async function enviarPistaDeVideo(pista) {
+  await Promise.all([...peerConnections.values()].map(async pc => {
+    const transceptor = pc.getTransceivers().find(t => t.receiver.track && t.receiver.track.kind === 'video' && t.currentDirection !== 'stopped');
+    try {
+      if (transceptor) {
+        if (pista && transceptor.direction === 'recvonly') transceptor.direction = 'sendrecv';
+        await transceptor.sender.replaceTrack(pista);
+      } else if (pista) {
+        pc.addTrack(pista, screenStream || localStream);
+      }
+    } catch (err) {
+      console.warn('No se pudo cambiar la pista de video:', err.message);
+    }
+  }));
+}
+
 async function toggleScreenShare() {
   if (!isScreenSharing) {
+    if (!navigator.mediaDevices.getDisplayMedia) {
+      showNotification('Tu dispositivo no permite compartir pantalla');
+      return;
+    }
     try {
       screenStream = await navigator.mediaDevices.getDisplayMedia({
         video: {
@@ -684,14 +1087,8 @@ async function toggleScreenShare() {
       });
 
       const screenTrack = screenStream.getVideoTracks()[0];
-      
-      // Reemplazar track de video en todas las conexiones
-      peerConnections.forEach(pc => {
-        const sender = pc.getSenders().find(s => s.track?.kind === 'video');
-        if (sender) {
-          sender.replaceTrack(screenTrack);
-        }
-      });
+      isScreenSharing = true;
+      await enviarPistaDeVideo(screenTrack);
 
       // Actualizar video local
       const localVideo = document.querySelector('#local-video-wrapper video');
@@ -704,7 +1101,6 @@ async function toggleScreenShare() {
         stopScreenShare();
       };
 
-      isScreenSharing = true;
       const btn = document.getElementById('screenBtn');
       btn.classList.add('sharing');
       btn.querySelector('i').className = 'fas fa-stop';
@@ -712,6 +1108,7 @@ async function toggleScreenShare() {
       socket.emit('screen-share-started', { roomId: currentRoomId });
 
     } catch (err) {
+      isScreenSharing = false;
       console.error('Error compartiendo pantalla:', err);
     }
   } else {
@@ -720,30 +1117,22 @@ async function toggleScreenShare() {
 }
 
 function stopScreenShare() {
+  if (!isScreenSharing && !screenStream) return;
   if (screenStream) {
-    screenStream.getTracks().forEach(track => track.stop());
+    screenStream.getTracks().forEach(track => { track.onended = null; track.stop(); });
     screenStream = null;
   }
+  isScreenSharing = false;
 
-  if (localStream) {
-    const videoTrack = localStream.getVideoTracks()[0];
-    
-    // Restaurar track de video original
-    peerConnections.forEach(pc => {
-      const sender = pc.getSenders().find(s => s.track?.kind === 'video');
-      if (sender) {
-        sender.replaceTrack(videoTrack);
-      }
-    });
+  // Restaurar la cámara (o dejar de enviar video si no hay cámara)
+  enviarPistaDeVideo(localStream ? localStream.getVideoTracks()[0] || null : null);
 
-    // Restaurar video local
-    const localVideo = document.querySelector('#local-video-wrapper video');
-    if (localVideo) {
-      localVideo.srcObject = localStream;
-    }
+  // Restaurar video local
+  const localVideo = document.querySelector('#local-video-wrapper video');
+  if (localVideo && localStream) {
+    localVideo.srcObject = localStream;
   }
 
-  isScreenSharing = false;
   const btn = document.getElementById('screenBtn');
   btn.classList.remove('sharing');
   btn.querySelector('i').className = 'fas fa-desktop';
@@ -789,27 +1178,41 @@ function closePanel() {
   currentPanel = null;
 }
 
-function leaveRoom() {
-  // Detener streams
-  if (localStream) {
-    localStream.getTracks().forEach(track => track.stop());
-    localStream = null;
+// Libera cámara, micrófono, conexiones y presencia. No redirige (se usa también al cerrar la pestaña).
+function limpiarSala() {
+  if (isRecording) {
+    try { _stopRecording(); } catch (e) { /* ya detenida */ }
   }
-  if (screenStream) {
-    screenStream.getTracks().forEach(track => track.stop());
-    screenStream = null;
-  }
+  detenerStream(localStream);
+  localStream = null;
+  localStreamReady = false;
+  detenerStream(previewStream);
+  previewStream = null;
+  detenerStream(screenStream);
+  screenStream = null;
 
   // Cerrar todas las conexiones peer
-  peerConnections.forEach(pc => pc.close());
+  peerConnections.forEach(pc => { pc.onconnectionstatechange = null; pc.onnegotiationneeded = null; pc.close(); });
   peerConnections.clear();
+  _negociacion.clear();
+  _candidatosPendientes.clear();
+  clearInterval(_qualityInterval);
+  _qualityInterval = null;
+  detenerTodoElAnalisisDeVoz();
 
-  // Desconectar socket de la sala
+  // Quitar la presencia de la sala
   if (socket) {
-    socket.disconnect();
+    return socket.disconnect();
   }
+  return Promise.resolve();
+}
 
-  // Volver a inicio o lista de salas
+async function leaveRoom() {
+  if (_saliendo) return;
+  _saliendo = true;
+  await limpiarSala();
+
+  // Volver a la lista de salas
   window.location.href = 'videoconferencia.html';
 }
 
@@ -1196,19 +1599,18 @@ function addChatMessage(userName, message, timestamp) {
 // ============================================
 
 function updateParticipantCount() {
-  const count = peerConnections.size + 1; // +1 por el usuario local
+  const count = participants.size + 1; // +1 por el usuario local
   document.getElementById('participantCount').textContent = count;
 }
 
 function updateParticipantsList() {
   const list = document.getElementById('participantsList');
   if (!list) return;
-  
-  // Verificar si el usuario actual es admin
-  let isAdmin = _authInfo.role === 'admin';
 
-  const totalCount = peerConnections.size + 1;
-  
+  // Solo el personal (docente/admin) puede moderar
+  const puedeModerar = _authInfo.isStaff;
+  const totalCount = participants.size + 1;
+
   let html = `
     <div style="color: #666; font-size: 13px; margin-bottom: 10px;">
       <i class="fas fa-users"></i> ${totalCount} participante(s)
@@ -1216,33 +1618,34 @@ function updateParticipantsList() {
     <div class="participant-item" style="background: #f0fdf4; border-left: 3px solid #22c55e;" data-socket-id="local">
       <i class="fas fa-user" style="color: #22c55e;"></i>
       <strong style="flex:1;">${escapeHtml(currentUserName)} (Tú)</strong>
-      ${isAdmin ? '<span style="background:#3b82f6;color:white;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:700;">ADMIN</span>' : ''}
+      ${_authInfo.isStaff ? '<span style="background:#3b82f6;color:white;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:700;">DOCENTE</span>' : ''}
     </div>
   `;
-  
-  if (peerConnections.size === 0) {
+
+  if (participants.size === 0) {
     html += `<p style="text-align:center;color:#94a3b8;font-size:13px;margin-top:15px;">Esperando otros participantes...</p>`;
   }
 
-  peerConnections.forEach((pc, socketId) => {
-    const participantData = participants.get(socketId);
-    const userName = participantData ? participantData.userName : 'Participante';
-    const isMuted = participantData ? participantData.isMuted : false;
-    const hasHandRaised = participantData ? participantData.handRaised : false;
-    
+  participants.forEach((datos, socketId) => {
+    const userName = datos.userName || 'Participante';
+    const isMuted = datos.isMuted;
+    const hasHandRaised = datos.handRaised;
+    const conectado = peerConnections.get(socketId)?.connectionState === 'connected';
+
     html += `
-      <div class="participant-item" data-socket-id="${socketId}" style="margin-top:8px;">
-        <i class="fas fa-user" style="color:#667eea;"></i>
+      <div class="participant-item" data-socket-id="${escapeHtml(socketId)}" style="margin-top:8px;">
+        <i class="fas fa-user" style="color:${conectado ? '#667eea' : '#cbd5e1'};" title="${conectado ? 'Conectado' : 'Conectando...'}"></i>
         <span style="flex:1;">${escapeHtml(userName)}</span>
+        ${datos.isAdmin ? '<span style="background:#3b82f6;color:white;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:700;">DOCENTE</span>' : ''}
         ${hasHandRaised ? '<span title="Mano levantada" style="color:#FF5722;">✋</span>' : ''}
         ${isMuted ? '<span title="Silenciado" style="color:#ef4444;"><i class="fas fa-microphone-slash"></i></span>' : ''}
-        ${isAdmin ? `
+        ${puedeModerar && !datos.isAdmin ? `
           <div style="display:flex;gap:5px;margin-top:5px;">
-            <button onclick="muteParticipant('${socketId}')" title="Silenciar" 
+            <button onclick="muteParticipant('${escapeHtml(socketId)}')" title="Silenciar" 
               style="background:#FFC107;color:white;border:none;padding:4px 8px;border-radius:5px;cursor:pointer;font-size:12px;">
               <i class="fas fa-microphone-slash"></i>
             </button>
-            <button onclick="kickParticipant('${socketId}')" title="Expulsar"
+            <button onclick="kickParticipant('${escapeHtml(socketId)}')" title="Expulsar"
               style="background:#f44336;color:white;border:none;padding:4px 8px;border-radius:5px;cursor:pointer;font-size:12px;">
               <i class="fas fa-sign-out-alt"></i>
             </button>
@@ -1255,68 +1658,42 @@ function updateParticipantsList() {
   list.innerHTML = html;
 }
 
-// Función para silenciar un participante (solo admin)
+// Función para silenciar un participante (solo personal; las reglas de Firestore también lo exigen)
 function muteParticipant(socketId) {
-  if (!socket || !currentRoomId) return;
-  
-  const reason = prompt('Razón para silenciar (opcional):');
+  if (!socket || !currentRoomId || !_authInfo.isStaff) return;
   socket.emit('mute-participant', {
     roomId: currentRoomId,
     socketId: socketId,
-    reason: reason || 'Silenciado por el administrador'
+    reason: 'El docente silenció tu micrófono'
   });
-  
   showNotification('Participante silenciado');
 }
 
 
-// Función para expulsar un participante (solo admin)
+// Función para expulsar un participante (solo personal)
 function kickParticipant(socketId) {
-  if (!socket || !currentRoomId) return;
+  if (!socket || !currentRoomId || !_authInfo.isStaff) return;
   
-  if (confirm('¿Estás seguro de que quieres expulsar a este participante?')) {
-    const reason = prompt('Razón para expulsar (opcional):');
+  if (confirm('¿Estás seguro de que quieres expulsar a este participante? No podrá volver a entrar a esta sala.')) {
     socket.emit('kick-participant', {
       roomId: currentRoomId,
       socketId: socketId,
-      reason: reason || 'Expulsado por el administrador'
+      reason: 'Fuiste retirado de la clase por el docente'
     });
     
     showNotification('Participante expulsado');
   }
 }
 
-// Actualizar estado de mano levantada de un participante
-function updateParticipantHandStatus(socketId, raised) {
-  const list = document.getElementById('participantsList');
-  if (!list) return;
-  
-  const items = list.querySelectorAll('.participant-item');
-  items.forEach(item => {
-    if (item.dataset.socketId === socketId) {
-      let handIndicator = item.querySelector('.hand-indicator');
-      if (!handIndicator && raised) {
-        handIndicator = document.createElement('span');
-        handIndicator.className = 'hand-indicator';
-        handIndicator.innerHTML = '<i class="fas fa-hand-paper"></i>';
-        handIndicator.style.color = '#FF5722';
-        handIndicator.style.marginLeft = '5px';
-        item.appendChild(handIndicator);
-      } else if (handIndicator && !raised) {
-        handIndicator.remove();
-      }
-    }
-  });
-}
-
 // ============================================
 // MANEJO DE ERRORES
 // ============================================
 
-window.addEventListener('beforeunload', (e) => {
-  if (currentRoomId) {
-    // Limpiar antes de cerrar
-    leaveRoom();
+// Al cerrar o recargar la pestaña se libera la cámara y se quita la presencia de la sala
+window.addEventListener('pagehide', () => {
+  if (currentRoomId && socket && socket.connected) {
+    _saliendo = true;
+    limpiarSala();
   }
 });
 
@@ -1380,13 +1757,13 @@ function setLayoutMode(mode, forcedTargetId = null) {
       if (adminEntry) {
         targetId = adminEntry[0];
       } else {
-        // ¿Soy yo el admin?
+        // ¿Soy yo el docente?
         try {
-          if (_authInfo.role === 'admin') targetId = 'local';
+          if (_authInfo.isStaff) targetId = 'local';
         } catch (e) {}
       }
       if (!targetId) {
-        showNotification('No hay ningún administrador en la sala ahora');
+        showNotification('No hay ningún docente en la sala ahora');
         currentLayout = 'grid';
         document.querySelectorAll('#viewOptionsMenu .view-option[data-mode]').forEach(opt => {
           opt.classList.toggle('active-option', opt.dataset.mode === 'grid');
@@ -1600,10 +1977,6 @@ function setupAudioLevelDetection(stream) {
           wrapper.style.boxShadow = speaking ? '0 0 0 3px #4CAF50, 0 4px 15px rgba(76,175,80,0.4)' : '';
           wrapper.style.transition = 'box-shadow 0.15s ease';
         }
-        // Notificar a otros participantes
-        if (socket && currentRoomId) {
-          socket.emit('speaking-state', { roomId: currentRoomId, speaking });
-        }
       }
       requestAnimationFrame(detectLevel);
     }
@@ -1611,6 +1984,57 @@ function setupAudioLevelDetection(stream) {
   } catch (err) {
     console.warn('Audio level detection no disponible:', err);
   }
+}
+
+// Indicador de quién habla en los demás participantes: se calcula aquí con el audio recibido,
+// así no se envía ningún dato extra por la red.
+const _analisisVoz = new Map(); // socketId -> { analizador, datos, hablando }
+let _contextoVoz = null;
+let _temporizadorVoz = null;
+
+function iniciarAnalisisVoz(socketId, stream) {
+  if (_analisisVoz.has(socketId) || !stream || stream.getAudioTracks().length === 0) return;
+  try {
+    _contextoVoz = _contextoVoz || new (window.AudioContext || window.webkitAudioContext)();
+    const analizador = _contextoVoz.createAnalyser();
+    analizador.fftSize = 256;
+    _contextoVoz.createMediaStreamSource(stream).connect(analizador);
+    _analisisVoz.set(socketId, { analizador, datos: new Uint8Array(analizador.frequencyBinCount), hablando: false });
+    if (!_temporizadorVoz) {
+      _temporizadorVoz = setInterval(() => {
+        _analisisVoz.forEach((info, id) => {
+          info.analizador.getByteFrequencyData(info.datos);
+          const promedio = info.datos.reduce((a, b) => a + b, 0) / info.datos.length;
+          const hablando = promedio > 18;
+          if (hablando === info.hablando) return;
+          info.hablando = hablando;
+          const marco = document.getElementById(`video-${id}`);
+          if (marco) {
+            marco.style.boxShadow = hablando ? '0 0 0 3px #4CAF50, 0 4px 15px rgba(76,175,80,0.4)' : '';
+            marco.style.transition = 'box-shadow 0.2s ease';
+          }
+        });
+      }, 250);
+    }
+  } catch (err) {
+    console.warn('No se pudo analizar la voz de', socketId, err.message);
+  }
+}
+
+function detenerAnalisisVoz(socketId) {
+  _analisisVoz.delete(socketId);
+  if (_analisisVoz.size === 0 && _temporizadorVoz) {
+    clearInterval(_temporizadorVoz);
+    _temporizadorVoz = null;
+  }
+}
+
+function detenerTodoElAnalisisDeVoz() {
+  _analisisVoz.clear();
+  clearInterval(_temporizadorVoz);
+  _temporizadorVoz = null;
+  if (_contextoVoz) { _contextoVoz.close().catch(() => {}); _contextoVoz = null; }
+  if (_audioContext) { _audioContext.close().catch(() => {}); _audioContext = null; }
 }
 
 // ============================================
@@ -1696,6 +2120,10 @@ async function _adjustVideoQuality(pc, socketId, pingMs) {
 // ============================================
 
 async function toggleRecording() {
+  if (!_authInfo.isStaff) {
+    showNotification('Solo el docente puede grabar la clase');
+    return;
+  }
   if (!isRecording) {
     await _startRecording();
   } else {
@@ -1818,6 +2246,10 @@ async function _startRecording() {
 
     mediaRecorder.start(1000); // chunk cada segundo
 
+    // Todos los participantes ven el aviso de grabación
+    socket.emit('recording-state', { recording: true });
+    actualizarAvisoGrabacion();
+
     const btn = document.getElementById('recordBtn');
     if (btn) {
       btn.style.background = '#f44336';
@@ -1841,6 +2273,8 @@ function _stopRecording() {
   isRecording = false;
   _recordingCanvas = null;
   // _recordingAudioCtx se cierra en el onstop del MediaRecorder
+  if (socket && socket.connected) socket.emit('recording-state', { recording: false });
+  actualizarAvisoGrabacion();
 
   const btn = document.getElementById('recordBtn');
   if (btn) {

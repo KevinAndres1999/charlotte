@@ -6,6 +6,7 @@
   <title>Videoconferencia - ECE Charlotte</title>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="css/video-gestion.css">
   <style>
     * {
       margin: 0;
@@ -15,7 +16,7 @@
 
     body {
       font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      background: linear-gradient(135deg, #0b3460 0%, #164a82 55%, #6b2d5c 100%);
       min-height: 100vh;
       overflow: hidden;
     }
@@ -348,65 +349,106 @@
 
     /* Lista de salas */
     .room-selection {
-      min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 20px;
+      height: 100vh;
+      overflow-y: auto;
+      padding: 32px 20px 48px;
     }
 
     .room-list-container {
-      background: white;
-      padding: 40px;
-      border-radius: 15px;
-      box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
-      max-width: 800px;
-      width: 100%;
+      max-width: 1040px;
+      margin: 0 auto;
     }
 
     .room-list-container h1 {
-      color: #333;
-      margin-bottom: 30px;
-      text-align: center;
+      color: #fff;
+      font-size: 28px;
+      margin-bottom: 6px;
     }
+
+    .room-list-container .subtitle {
+      color: rgba(255, 255, 255, 0.8);
+      margin-bottom: 20px;
+      font-size: 15px;
+    }
+
+    .room-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 20px; }
+    .room-tabs button { padding: 10px 16px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.15); color: #fff; font-weight: 700; font-size: 14px; cursor: pointer; }
+    .room-tabs button.active { background: #fff; color: #0b3460; }
+    .room-gestion { background: #fff; border-radius: 16px; padding: 20px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18); }
 
     .rooms-grid {
       display: grid;
-      gap: 15px;
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+      gap: 18px;
     }
 
     .room-card {
-      border: 2px solid #e0e0e0;
-      border-radius: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      background: #fff;
+      border-radius: 16px;
       padding: 20px;
+      border: 2px solid transparent;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
+      transition: transform 0.2s ease, border-color 0.2s ease;
+    }
+
+    .room-card:hover { transform: translateY(-3px); border-color: #e63971; }
+    .room-card.is-live { border-color: #16a34a; }
+
+    .room-card-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+
+    .room-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--estado) 14%, #fff);
+      color: var(--estado);
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .room-status i { font-size: 8px; }
+    .room-count { color: #64748b; font-size: 13px; font-weight: 600; }
+    .room-count.is-full { color: #dc2626; }
+
+    .room-card h3 { color: #0b3460; font-size: 18px; line-height: 1.3; overflow-wrap: anywhere; }
+    .room-card p { color: #64748b; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+    .room-card .room-teacher { color: #475569; font-size: 13px; }
+    .room-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+    .room-tags span { background: #f1f5f9; color: #475569; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+
+    .room-join {
+      margin-top: auto;
+      padding: 12px;
+      border: 0;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #e63971, #c42a5c);
+      color: #fff;
+      font-weight: 700;
+      font-size: 15px;
       cursor: pointer;
-      transition: all 0.3s ease;
     }
 
-    .room-card:hover {
-      border-color: #667eea;
-      transform: translateY(-2px);
-      box-shadow: 0 5px 15px rgba(102, 126, 234, 0.3);
+    .room-join:disabled { background: #e2e8f0; color: #94a3b8; cursor: not-allowed; }
+
+    .empty-rooms {
+      grid-column: 1 / -1;
+      background: rgba(255, 255, 255, 0.95);
+      border-radius: 16px;
+      padding: 48px 20px;
+      text-align: center;
+      color: #64748b;
     }
 
-    .room-card h3 {
-      color: #333;
-      margin-bottom: 10px;
-    }
-
-    .room-card p {
-      color: #666;
-      font-size: 14px;
-      margin-bottom: 10px;
-    }
-
-    .room-card .participants {
-      color: #667eea;
-      font-weight: bold;
-      font-size: 14px;
-    }
+    .empty-rooms i { font-size: 42px; color: #94a3b8; margin-bottom: 12px; }
+    .empty-rooms h3 { color: #0b3460; margin-bottom: 6px; }
 
     .loading {
+      grid-column: 1 / -1;
       text-align: center;
       padding: 40px;
       color: white;
@@ -414,12 +456,131 @@
     }
 
     .error-message {
-      background: #f44336;
-      color: white;
-      padding: 15px;
-      border-radius: 5px;
+      background: #fee2e2;
+      color: #991b1b;
+      padding: 14px 16px;
+      border-radius: 10px;
       margin-bottom: 20px;
-      text-align: center;
+      font-weight: 600;
+    }
+
+    /* Lobby: vista previa antes de entrar */
+    .lobby {
+      height: 100vh;
+      overflow-y: auto;
+      padding: 32px 20px 48px;
+    }
+
+    .lobby-card {
+      display: grid;
+      grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+      gap: 28px;
+      max-width: 980px;
+      margin: 0 auto;
+      background: #fff;
+      border-radius: 20px;
+      padding: 28px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
+    }
+
+    .lobby-preview { position: relative; }
+
+    .lobby-frame {
+      position: relative;
+      aspect-ratio: 16 / 9;
+      background: #0f172a;
+      border-radius: 14px;
+      overflow: hidden;
+    }
+
+    .lobby-frame video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+
+    .lobby-frame .avatar-off {
+      position: absolute;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      gap: 8px;
+      color: #94a3b8;
+    }
+
+    .lobby-frame.cam-off video { visibility: hidden; }
+    .lobby-frame.cam-off .avatar-off { display: flex; }
+    .lobby-frame .avatar-off i { font-size: 56px; }
+
+    .lobby-toggles {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 12px;
+      display: flex;
+      justify-content: center;
+      gap: 12px;
+    }
+
+    .lobby-toggle {
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      border: 0;
+      background: rgba(15, 23, 42, 0.75);
+      color: #fff;
+      font-size: 18px;
+      cursor: pointer;
+    }
+
+    .lobby-toggle.off { background: #dc2626; }
+    .lobby-toggle:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    .lobby-aviso {
+      display: none;
+      align-items: flex-start;
+      gap: 10px;
+      margin-top: 14px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: #fff7ed;
+      color: #9a3412;
+      font-size: 14px;
+      line-height: 1.45;
+    }
+
+    .lobby-form h2 { color: #0b3460; font-size: 24px; line-height: 1.25; overflow-wrap: anywhere; }
+    .lobby-meta { color: #64748b; font-size: 14px; margin: 6px 0 18px; line-height: 1.5; overflow-wrap: anywhere; }
+    .lobby-field { margin-bottom: 14px; }
+    .lobby-field label { display: block; font-size: 12px; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 6px; }
+    .lobby-field select, .lobby-name { width: 100%; padding: 11px 12px; border: 2px solid #e2e8f0; border-radius: 10px; font-size: 15px; background: #fff; color: #0f172a; }
+    .lobby-name { background: #f8fafc; font-weight: 600; }
+
+    .lobby-actions { display: flex; gap: 10px; margin-top: 22px; }
+    .lobby-actions button { padding: 13px 16px; border-radius: 10px; border: 0; font-weight: 700; font-size: 15px; cursor: pointer; }
+    .lobby-join { flex: 1; background: linear-gradient(135deg, #e63971, #c42a5c); color: #fff; }
+    .lobby-join:disabled { opacity: 0.7; cursor: wait; }
+    .lobby-back { background: #f1f5f9; color: #475569; }
+    .lobby-nota { margin-top: 14px; color: #94a3b8; font-size: 12px; line-height: 1.5; }
+
+    /* Aviso de grabación visible para todos */
+    .recording-banner {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 8px 12px;
+      border-radius: 10px;
+      background: #dc2626;
+      color: #fff;
+      font-size: 14px;
+      font-weight: 700;
+    }
+
+    .recording-banner i { animation: parpadeo 1.2s ease-in-out infinite; }
+    @keyframes parpadeo { 50% { opacity: 0.25; } }
+
+    @media (max-width: 760px) {
+      .lobby-card { grid-template-columns: 1fr; padding: 18px; gap: 18px; }
+      .lobby-actions { flex-direction: column-reverse; }
     }
 
     /* Participantes */
@@ -915,12 +1076,56 @@
   <!-- Pantalla de selección de sala -->
   <div id="roomSelection" class="room-selection">
     <div class="room-list-container">
-      <h1>Seleccionar Sala de Videoconferencia</h1>
+      <h1><i class="fas fa-video"></i> Clases en vivo</h1>
+      <p class="subtitle">Elige la clase a la que quieres entrar. La lista se actualiza sola.</p>
+      <div id="staffTabs" class="room-tabs" style="display: none;">
+        <button type="button" class="active" data-tab="clases" onclick="cambiarPestana('clases')"><i class="fas fa-door-open"></i> Entrar a una clase</button>
+        <button type="button" data-tab="gestion" onclick="cambiarPestana('gestion')"><i class="fas fa-gear"></i> Gestionar mis salas</button>
+      </div>
       <div id="errorContainer"></div>
+      <div id="gestionSalas" class="room-gestion" style="display: none;"></div>
       <div id="roomsList" class="rooms-grid">
         <div class="loading">
-          <i class="fas fa-spinner fa-spin"></i> Cargando salas...
+          <i class="fas fa-spinner fa-spin"></i> Cargando clases...
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Lobby: vista previa de cámara y micrófono antes de entrar -->
+  <div id="lobby" class="lobby" style="display: none;">
+    <div class="lobby-card">
+      <div class="lobby-preview">
+        <div id="lobbyPreviewFrame" class="lobby-frame">
+          <video id="lobbyVideo" autoplay muted playsinline></video>
+          <div class="avatar-off"><i class="fas fa-user-circle"></i><span>Cámara apagada</span></div>
+          <div class="lobby-toggles">
+            <button id="lobbyMicBtn" type="button" class="lobby-toggle" onclick="lobbyToggleMic()" aria-label="Micrófono"></button>
+            <button id="lobbyCamBtn" type="button" class="lobby-toggle" onclick="lobbyToggleCam()" aria-label="Cámara"></button>
+          </div>
+        </div>
+        <div id="lobbyAviso" class="lobby-aviso" role="alert"><i class="fas fa-triangle-exclamation"></i><span></span></div>
+      </div>
+      <div class="lobby-form">
+        <h2 id="lobbyTitle">Clase</h2>
+        <p id="lobbyMeta" class="lobby-meta"></p>
+        <div class="lobby-field">
+          <label>Entrarás como</label>
+          <div id="lobbyName" class="lobby-name"></div>
+        </div>
+        <div class="lobby-field">
+          <label for="lobbyCamSelect">Cámara</label>
+          <select id="lobbyCamSelect" onchange="lobbyCambiarDispositivo()"></select>
+        </div>
+        <div class="lobby-field">
+          <label for="lobbyMicSelect">Micrófono</label>
+          <select id="lobbyMicSelect" onchange="lobbyCambiarDispositivo()"></select>
+        </div>
+        <div class="lobby-actions">
+          <button type="button" class="lobby-back" onclick="lobbyVolver()"><i class="fas fa-arrow-left"></i> Volver</button>
+          <button id="lobbyJoinBtn" type="button" class="lobby-join" onclick="confirmarEntrada()"><i class="fas fa-door-open"></i> Unirme ahora</button>
+        </div>
+        <p class="lobby-nota">Puedes entrar con la cámara o el micrófono apagados y activarlos cuando quieras.</p>
       </div>
     </div>
   </div>
@@ -929,6 +1134,8 @@
   <div id="videoConference" class="video-container" style="display: none;">
     <!-- Área de videos -->
     <div class="videos-area">
+      <!-- Aviso de grabación (visible para todos) -->
+      <div id="recordingBanner" class="recording-banner" role="status"><i class="fas fa-circle"></i> Esta clase se está grabando</div>
       <!-- Barra superior -->
       <div class="top-bar">
         <div class="room-info">
@@ -952,7 +1159,7 @@
               <i class="fas fa-compress-alt"></i> Vista enfocada
             </div>
             <div class="view-option" data-mode="admin-only" onclick="setLayoutMode('admin-only'); toggleViewOptions()">
-              <i class="fas fa-chalkboard-teacher"></i> Solo ver al admin
+              <i class="fas fa-chalkboard-teacher"></i> Solo ver al docente
             </div>
             <hr>
             <div class="view-option" onclick="toggleFullscreen(); toggleViewOptions()">
@@ -1005,8 +1212,11 @@
         <button id="chatBtn" class="control-btn chat-btn" onclick="toggleChat()" title="Chat">
           <i class="fas fa-comment"></i>
         </button>
-        <button id="recordBtn" class="control-btn" onclick="toggleRecording()" title="Grabar clase" style="background: #757575;">
+        <button id="recordBtn" class="control-btn" onclick="toggleRecording()" title="Grabar clase" style="background: #757575; display: none;">
           <i class="fas fa-circle"></i>
+        </button>
+        <button id="endBtn" class="control-btn" onclick="endClass()" title="Terminar la clase para todos" style="background: #7f1d1d; display: none;">
+          <i class="fas fa-power-off"></i>
         </button>
         <button class="control-btn leave-btn" onclick="leaveRoom()" title="Salir">
           <i class="fas fa-phone-slash"></i>
@@ -1071,33 +1281,18 @@
   </script>
   <script src="https://www.gstatic.com/firebasejs/10.7.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.7.0/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.7.0/firebase-firestore-compat.js"></script>
   <script>
     if (!firebase.apps.length) firebase.initializeApp(window.FIREBASE_CONFIG);
   </script>
 
-  <!-- Socket.io desde CDN -->
-  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js" integrity="sha384-2huaZvOR9iDzHqslqwpR87isEmrfxqyWOF7hr7BY6KG0+hVKLoEXMPUJw3ynWuhO" crossorigin="anonymous"></script>
-  
-  <!-- Configuración de entorno -->
-  <script src="js/config.js"></script>
-  
+  <!-- Utilidades y señalización (Firestore; no requiere servidor propio) -->
+  <script src="js/video/video-utils.js"></script>
+  <script src="js/video/signaling.js"></script>
+  <script src="js/video/gestion-salas.js"></script>
+
   <!-- Cliente WebRTC -->
   <script src="js/webrtc-client.js"></script>
-  
-  <!-- Determinar si el usuario es admin -->
-  <script>
-    // Determinar si el usuario es admin
-    (function() {
-      try {
-        const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
-        window.isUserAdmin = currentUser && currentUser.role === 'admin';
-        console.log('Usuario es admin:', window.isUserAdmin);
-      } catch(e) {
-        console.warn('No se pudo determinar el rol del usuario:', e);
-        window.isUserAdmin = false;
-      }
-    })();
-  </script>
   
   <!-- Script para ajustar el chat cuando el teclado virtual está abierto -->
   <script>

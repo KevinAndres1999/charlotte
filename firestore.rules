@@ -260,5 +260,107 @@ service cloud.firestore {
       allow read: if true;
       allow write: if isAuthenticated();
     }
+
+    // VIDEOCONFERENCIAS (señalización WebRTC sin servidor)
+    // El personal (admin/docente) crea y modera salas; cada estudiante solo entra a las que
+    // corresponden a su programa, sede y horario. Cada sesión solo escribe con su propio id.
+    function videoProfile() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isVideoMember() {
+      return isAuthenticated()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function isVideoStaff() {
+      return isVideoMember()
+        && roleValue(videoProfile()) in ['admin', 'superadmin', 'teacher', 'docente'];
+    }
+
+    function ownsVideoSession(sessionId) {
+      return isAuthenticated()
+        && sessionId is string
+        && sessionId.matches(request.auth.uid + '_[A-Za-z0-9]{4,12}');
+    }
+
+    function audienceAllows(room, profile) {
+      return (room.get('programa', '') == '' || profile.get('programa', '') == room.get('programa', ''))
+        && (room.get('sedes', []).size() == 0 || profile.get('sede', '') in room.get('sedes', []))
+        && (room.get('horarios', []).size() == 0 || profile.get('horario', '') in room.get('horarios', []));
+    }
+
+    function canEnterVideoRoom(roomId) {
+      let room = get(/databases/$(database)/documents/videoRooms/$(roomId)).data;
+      let profile = videoProfile();
+      return room.get('active', true) == true
+        && room.get('status', '') != 'ended'
+        && !(request.auth.uid in room.get('kicked', []))
+        && (roleValue(profile) in ['admin', 'superadmin', 'teacher', 'docente']
+            || audienceAllows(room, profile));
+    }
+
+    match /videoRooms/{roomId} {
+      allow read: if isVideoMember();
+      allow create: if isVideoStaff()
+        && request.resource.data.createdByUid == request.auth.uid
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 120;
+      allow update: if isVideoStaff()
+        && ((request.auth.uid == resource.data.get('createdByUid', '') || isAdminUser())
+          || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['kicked', 'status']));
+      allow delete: if isVideoStaff()
+        && (request.auth.uid == resource.data.get('createdByUid', '') || isAdminUser());
+
+      match /participants/{sessionId} {
+        allow read: if isVideoMember();
+        allow create: if ownsVideoSession(sessionId)
+          && canEnterVideoRoom(roomId)
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.isStaff == isVideoStaff()
+          && request.resource.data.name is string
+          && request.resource.data.name.size() <= 100;
+        allow update: if ownsVideoSession(sessionId)
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.isStaff == resource.data.isStaff;
+        allow delete: if ownsVideoSession(sessionId) || isVideoStaff();
+      }
+
+      match /signals/{signalId} {
+        allow create: if isAuthenticated()
+          && request.resource.data.fromUid == request.auth.uid
+          && ownsVideoSession(request.resource.data.from)
+          && request.resource.data.toUid is string
+          && request.resource.data.data is string
+          && request.resource.data.data.size() <= 30000;
+        allow read, delete: if isAuthenticated() && resource.data.toUid == request.auth.uid;
+      }
+
+      match /messages/{messageId} {
+        allow read: if isVideoMember();
+        allow create: if ownsVideoSession(request.resource.data.from)
+          && request.resource.data.fromUid == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 500;
+        allow delete: if isVideoStaff();
+      }
+
+      match /events/{eventId} {
+        allow read: if isVideoMember();
+        allow create: if ownsVideoSession(request.resource.data.from)
+          && request.resource.data.fromUid == request.auth.uid
+          && (request.resource.data.type == 'reaction'
+            || (request.resource.data.type in ['mute', 'kick', 'end'] && isVideoStaff()));
+        allow delete: if isVideoStaff() || resource.data.get('fromUid', '') == request.auth.uid;
+      }
+
+      match /attendance/{uid} {
+        allow read: if isVideoStaff() || isOwner(uid);
+        allow create, update: if isOwner(uid) && isVideoMember();
+        allow delete: if isVideoStaff();
+      }
+    }
   }
 }
