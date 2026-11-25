@@ -4022,6 +4022,9 @@ function openModal(type, id, esInteractiva = false) {
 
 function closeModal() {
     detenerAutoguardado(); // BLOQUE 2: Detener autoguardado al cerrar
+    const cuerpo = document.getElementById('modalBody');
+    // Vaciar el modal detiene el audio de los videos (archivo o incrustados) al cerrarlo
+    if (cuerpo && cuerpo.querySelector('video, iframe')) cuerpo.innerHTML = '';
     document.getElementById('detailModal').style.display = 'none';
 }
 
@@ -6699,70 +6702,31 @@ async function loadVideoDetail(id) {
             const video = docSnap.data();
             document.getElementById('modalTitle').textContent = video.titulo;
             
-            // Detectar tipo de video y normalizar URL
-            let videoUrl = video.url || '';
-            const isYouTube = videoUrl.includes('youtube.com') || videoUrl.includes('youtu.be');
-            const isVimeo = videoUrl.includes('vimeo.com');
-            
-            // Detectar si es un video local (desde Render)
-            const isLocalVideo = videoUrl.includes('charlotte-video-server.onrender.com/videos/') || 
-                                 videoUrl.includes('localhost:3000/videos/') ||
-                                 videoUrl.includes('/videos/');
-            const isMp4OrWebm = videoUrl.endsWith('.mp4') || videoUrl.endsWith('.webm') || 
-                               videoUrl.includes('.mp4?') || videoUrl.includes('.webm?');
-            
-            console.log('🔍 Detectando video:', { url: videoUrl, isYouTube, isLocalVideo, isMp4OrWebm });
-            
-            let videoPlayerHTML = '';
-            
-            if (isYouTube) {
-                // YouTube
-                const videoId = getVideoId(videoUrl);
-                videoPlayerHTML = videoId ? `<iframe src="https://www.youtube.com/embed/${videoId}" frameborder="0" allowfullscreen style="width: 100%; height: 315px; border-radius: 8px;"></iframe>` : '';
-                console.log('📺 Reproduciendo YouTube');
-            } else if (isVimeo) {
-                // Vimeo
-                const vimeoId = videoUrl.match(/vimeo\.com\/(\d+)/)?.[1];
-                videoPlayerHTML = vimeoId ? `<iframe src="https://player.vimeo.com/video/${vimeoId}" frameborder="0" allowfullscreen style="width: 100%; height: 315px; border-radius: 8px;"></iframe>` : '';
-                console.log('📺 Reproduciendo Vimeo');
-            } else if (isLocalVideo || isMp4OrWebm) {
-                // Video local desde Render - asegurar URL completa
-                if (!videoUrl.includes('://')) {
-                    // URL relativa, agregar base
-                    const baseUrl = 'https://charlotte-video-server.onrender.com';
-                    videoUrl = videoUrl.startsWith('/') ? baseUrl + videoUrl : baseUrl + '/' + videoUrl;
-                }
-                
-                videoPlayerHTML = `
-                    <div style="background: #000; border-radius: 8px; overflow: hidden; margin-bottom: 20px;">
-                        <video id="videoPlayer-${id}" width="100%" height="auto" controls style="display: block; width: 100%; background: #000; max-height: 400px;">
-                            <source src="${videoUrl}" type="video/mp4">
-                            Tu navegador no soporta videos HTML5. <a href="${videoUrl}" target="_blank" style="color: #3b82f6;">Descarga aquí</a>
-                        </video>
-                    </div>
-                    <div style="background: #f0f9ff; border: 1px solid #e0e7ff; border-radius: 8px; padding: 12px; margin: 10px 0; font-size: 0.9em; color: #1e40af;">
-                        <i class="fas fa-server"></i> Video desde servidor (${videoUrl})
-                    </div>
-                `;
-                console.log('📹 Reproduciendo video local desde:', videoUrl);
-            } else {
-                // Enlace externo
-                videoPlayerHTML = `<p><a href="${videoUrl}" target="_blank" style="color: #3b82f6; text-decoration: underline; font-weight: 600;"><i class="fas fa-external-link-alt"></i> Abrir video en nueva pestaña</a></p>`;
-                console.log('🔗 Enlace externo');
-            }
-            
+            // Detectar el tipo de enlace (YouTube, Vimeo, Drive o archivo) y armar el reproductor
+            const videoUrl = video.url || video.videoUrl || '';
+            const info = window.CharlotteVideo.analizar(videoUrl, video.originalSize);
+            console.log('🔍 Detectando video:', { url: videoUrl, tipo: info.tipo, fuentes: info.fuentes });
+
+            const videoPlayerHTML = window.CharlotteVideo.construirHtml(videoUrl, { id, titulo: video.titulo, tamano: video.originalSize });
+            const escHtml = (texto) => String(texto ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
             document.getElementById('modalBody').innerHTML = `
-                <p><strong>Descripción:</strong> ${video.descripcion || 'Sin descripción'}</p>
-                <p><strong>Programa:</strong> ${video.programa}</p>
-                <p><strong>Duración:</strong> ${video.duracion ? video.duracion + ' min' : 'N/A'}</p>
+                <p><strong>Descripción:</strong> ${escHtml(video.descripcion || 'Sin descripción')}</p>
+                <p><strong>Programa:</strong> ${escHtml(video.programa)}</p>
+                <p><strong>Duración:</strong> ${video.duracion ? escHtml(video.duracion) + ' min' : 'N/A'}</p>
                 <p><strong>Fecha:</strong> ${video.fechaCreacion || video.fechaSubida ? new Date(video.fechaCreacion || video.fechaSubida).toLocaleDateString('es-ES') : 'N/A'}</p>
                 <div style="margin-top: 20px;">
                     ${videoPlayerHTML}
                 </div>
             `;
-            
+
+            const videoElement = window.CharlotteVideo.activar(document.getElementById('modalBody'), videoUrl, {
+                id,
+                tamano: video.originalSize,
+                alError: (error, fuente) => console.warn('❌ No se pudo cargar el video desde', fuente, error && error.code)
+            });
+
             // Guardar progreso del video al reproducir
-            const videoElement = document.getElementById(`videoPlayer-${id}`);
             if (videoElement) {
                 videoElement.addEventListener('play', () => {
                     localStorage.setItem(`video-${id}-progress`, '25');
@@ -6782,19 +6746,14 @@ async function loadVideoDetail(id) {
                     otorgarPuntos('video', id);
                 });
                 
-                videoElement.addEventListener('error', (e) => {
-                    console.error('❌ Error reproduciendo video:', e);
-                    alert('Error al reproducir el video. Verifica que la URL sea válida.');
-                });
-                
                 // Restaurar posición si fue pausado
                 const savedProgress = localStorage.getItem(`video-${id}-progress`);
-                if (savedProgress && parseInt(savedProgress) > 0) {
+                if (savedProgress && parseInt(savedProgress) > 0 && parseInt(savedProgress) < 100) {
                     videoElement.addEventListener('loadedmetadata', () => {
                         const seconds = (parseInt(savedProgress) / 100) * videoElement.duration;
-                        videoElement.currentTime = seconds;
+                        if (Number.isFinite(seconds)) videoElement.currentTime = seconds;
                         console.log('⏩ Reanudando desde minuto', Math.round(videoElement.currentTime / 60));
-                    });
+                    }, { once: true });
                 }
             }
         }
