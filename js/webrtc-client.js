@@ -2393,10 +2393,10 @@ async function _startRecording() {
 
     // Crear canvas principal de grabación
     _recordingCanvas = document.createElement('canvas');
-    _recordingCanvas.width = 1280;
-    _recordingCanvas.height = 720;
+    _recordingCanvas.width = 1920;
+    _recordingCanvas.height = 1080;
     const ctx = _recordingCanvas.getContext('2d');
-    const canvasStream = _recordingCanvas.captureStream(25);
+    const canvasStream = _recordingCanvas.captureStream(20);
 
     // --- Mezclar audio local + remoto con AudioContext ---
     _recordingAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -2410,17 +2410,22 @@ async function _startRecording() {
       } catch (e) { console.warn('Audio local no disponible para grabación', e); }
     }
 
-    // Audio remoto: leer desde los elementos <video> que tengan srcObject
-    document.querySelectorAll(
-      '#videosGrid video, #spotlightArea video, #thumbnailsStrip video'
-    ).forEach(videoEl => {
-      try {
-        if (videoEl.srcObject && videoEl.srcObject.getAudioTracks().length > 0) {
-          const remoteSrc = _recordingAudioCtx.createMediaStreamSource(videoEl.srcObject);
-          remoteSrc.connect(audioDest);
-        }
-      } catch (e) { /* ignorar elementos sin audio */ }
-    });
+    // Audio remoto: se mezcla el de todos los participantes, incluidos los que entren durante la grabación
+    const _audiosGrabados = new Set();
+    const conectarAudiosGrabacion = () => {
+      if (!_recordingAudioCtx) return;
+      document.querySelectorAll('#videosGrid video, #spotlightArea video, #thumbnailsStrip video').forEach(videoEl => {
+        const flujo = videoEl.srcObject;
+        if (!flujo || flujo === localStream || flujo === screenStream || _audiosGrabados.has(flujo.id)) return;
+        if (flujo.getAudioTracks().length === 0) return;
+        try {
+          _recordingAudioCtx.createMediaStreamSource(flujo).connect(audioDest);
+          _audiosGrabados.add(flujo.id);
+        } catch (e) { /* ignorar elementos sin audio */ }
+      });
+    };
+    conectarAudiosGrabacion();
+    const relojAudios = setInterval(() => { if (isRecording) conectarAudiosGrabacion(); else clearInterval(relojAudios); }, 1000);
 
     // Añadir audio mezclado al stream del canvas
     audioDest.stream.getAudioTracks().forEach(track => canvasStream.addTrack(track));
@@ -2429,29 +2434,104 @@ async function _startRecording() {
     // Si se hace después, drawFrame() sale inmediatamente por el guard "if (!isRecording) return"
     isRecording = true;
 
-    // Función de dibujo del canvas
+    // La grabación muestra a quien da la clase en pantalla completa (su cámara o la pantalla que comparte);
+    // quienes hablan aparecen como recuadros flotantes mientras lo hacen.
+    const ultimaVoz = new Map(); // id -> última vez que se le oyó hablar
+    const MAX_FLOTANTES = 3;
+
+    function dibujarAjustado(video, x, y, w, h) {
+      const vw = video.videoWidth || w, vh = video.videoHeight || h;
+      const escala = Math.min(w / vw, h / vh);
+      const dw = vw * escala, dh = vh * escala;
+      ctx.drawImage(video, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+    }
+
+    function etiqueta(texto, x, y, tam) {
+      ctx.font = `600 ${tam}px sans-serif`;
+      const ancho = ctx.measureText(texto).width + tam;
+      ctx.fillStyle = 'rgba(0,0,0,0.65)';
+      ctx.fillRect(x, y - tam * 1.5, ancho, tam * 1.5);
+      ctx.fillStyle = '#fff';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(texto, x + tam / 2, y - tam * 0.75);
+    }
+
+    function candidatosGrabacion() {
+      const lista = [];
+      const local = document.querySelector('#local-video-wrapper video');
+      if (local) lista.push({ id: 'local', video: local, nombre: currentUserName, personal: _authInfo.isStaff, pantalla: isScreenSharing });
+      peerConnections.forEach((pc, id) => {
+        const video = document.querySelector(`#video-${id} video`);
+        const datos = participants.get(id) || {};
+        if (video) lista.push({ id, video, nombre: datos.userName || 'Participante', personal: !!datos.isAdmin, pantalla: _pantallasCompartidas.has(id) });
+      });
+      return lista;
+    }
+
+    function elegirPrincipal(lista) {
+      return lista.find(c => c.pantalla && c.personal) ||
+        lista.find(c => c.pantalla) ||
+        lista.find(c => c.personal && c.id === pinnedVideoId) ||
+        lista.find(c => c.personal && c.id !== 'local') ||
+        lista.find(c => c.personal) ||
+        lista.find(c => c.id === pinnedVideoId) ||
+        lista[0] || null;
+    }
+
+    function hablando(id) {
+      if (id === 'local') return _localSpeaking && !isAudioMuted;
+      const info = _analisisVoz.get(id);
+      return !!(info && info.hablando);
+    }
+
+    // Se detiene el bucle con setInterval (no requestAnimationFrame) para que siga grabando con la pestaña en segundo plano
     function drawFrame() {
-      if (!isRecording) return; // Parar el loop cuando se detenga la grabación
-      ctx.fillStyle = '#111';
-      ctx.fillRect(0, 0, _recordingCanvas.width, _recordingCanvas.height);
+      if (!isRecording) return;
+      const W = _recordingCanvas.width, H = _recordingCanvas.height;
+      ctx.fillStyle = '#0b1220';
+      ctx.fillRect(0, 0, W, H);
 
-      const videos = [...document.querySelectorAll(
-        '#videosGrid video, #spotlightArea video, #thumbnailsStrip video'
-      )].filter(v => v.readyState >= 2 && !v.paused);
+      const lista = candidatosGrabacion();
+      const principal = elegirPrincipal(lista);
+      if (principal) {
+        const listo = principal.video.readyState >= 2 && principal.video.videoWidth > 0;
+        if (listo) {
+          try { dibujarAjustado(principal.video, 0, 0, W, H); } catch (e) { /* frame no disponible */ }
+        } else {
+          ctx.fillStyle = '#e2e8f0';
+          ctx.font = '600 48px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(principal.nombre, W / 2, H / 2);
+          ctx.textAlign = 'left';
+        }
+        if (!principal.pantalla) etiqueta(principal.nombre, 24, H - 24, 26);
 
-      if (videos.length > 0) {
-        const cols = videos.length <= 1 ? 1 : videos.length <= 4 ? 2 : Math.ceil(Math.sqrt(videos.length));
-        const rows = Math.ceil(videos.length / cols);
-        const w = _recordingCanvas.width / cols;
-        const h = _recordingCanvas.height / rows;
-        videos.forEach((video, i) => {
-          const col = i % cols;
-          const row = Math.floor(i / cols);
-          try { ctx.drawImage(video, col * w, row * h, w, h); } catch (e) { /* frame no disponible */ }
+        const ahora = Date.now();
+        lista.forEach(c => { if (c !== principal && hablando(c.id)) ultimaVoz.set(c.id, ahora); });
+        const activos = lista
+          .filter(c => c !== principal && ahora - (ultimaVoz.get(c.id) || 0) < 1500 && c.video.readyState >= 2 && c.video.videoWidth > 0)
+          .sort((a, b) => ultimaVoz.get(b.id) - ultimaVoz.get(a.id))
+          .slice(0, MAX_FLOTANTES);
+        const fw = Math.round(W * 0.17), fh = Math.round(fw * 9 / 16), margen = 20;
+        activos.forEach((c, i) => {
+          const x = W - margen - fw, y = H - margen - (i + 1) * fh - i * 12;
+          ctx.save();
+          ctx.beginPath();
+          ctx.roundRect ? ctx.roundRect(x, y, fw, fh, 12) : ctx.rect(x, y, fw, fh);
+          ctx.clip();
+          ctx.fillStyle = '#000';
+          ctx.fillRect(x, y, fw, fh);
+          try { dibujarAjustado(c.video, x, y, fw, fh); } catch (e) { /* sin frame */ }
+          ctx.restore();
+          ctx.strokeStyle = '#4CAF50';
+          ctx.lineWidth = 4;
+          ctx.strokeRect(x, y, fw, fh);
+          etiqueta(c.nombre, x, y + fh, 16);
         });
       }
-      requestAnimationFrame(drawFrame);
     }
+    const relojDibujo = setInterval(() => { if (isRecording) drawFrame(); else clearInterval(relojDibujo); }, 1000 / 20);
     drawFrame();
 
     // Seleccionar el mejor codec disponible
@@ -2459,7 +2539,7 @@ async function _startRecording() {
       .find(t => MediaRecorder.isTypeSupported(t)) || '';
 
     _recordedChunks = [];
-    mediaRecorder = new MediaRecorder(canvasStream, mimeType ? { mimeType } : {});
+    mediaRecorder = new MediaRecorder(canvasStream, mimeType ? { mimeType, videoBitsPerSecond: 4000000 } : { videoBitsPerSecond: 4000000 });
     mediaRecorder.ondataavailable = e => { if (e.data && e.data.size > 0) _recordedChunks.push(e.data); };
     mediaRecorder.onerror = (e) => {
       console.error('Error en MediaRecorder:', e);
