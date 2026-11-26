@@ -487,11 +487,14 @@ function initializeSocket() {
     existingParticipants.forEach(p => {
       participants.set(p.socketId, { userName: p.userName, isAdmin: p.isAdmin || false, isMuted: p.audio === false, handRaised: !!p.hand });
       if (p.recording) _recordingBy.add(p.socketId);
+      if (p.screen) pantallaCompartida(p.socketId, true);
     });
     actualizarAvisoGrabacion();
 
     // Mostrar interfaz de videoconferencia
     mostrarPantalla('videoConference');
+    iniciarVistaAjustada();
+    mostrarControles();
     document.getElementById('roomName').textContent = currentRoomData ? currentRoomData.name : 'Sala de videoconferencia';
     configurarControlesPorRol();
     updateParticipantCount();
@@ -506,9 +509,10 @@ function initializeSocket() {
     updateParticipantsList();
   });
 
-  socket.on('user-joined', async ({ socketId, userName, isAdmin, audio, hand }) => {
+  socket.on('user-joined', async ({ socketId, userName, isAdmin, audio, hand, screen }) => {
     console.log('Nuevo usuario:', userName, socketId);
     participants.set(socketId, { userName, isAdmin: !!isAdmin, isMuted: audio === false, handRaised: !!hand });
+    if (screen) pantallaCompartida(socketId, true);
     await createPeerConnection(socketId, false);
     updateParticipantCount();
     updateParticipantsList();
@@ -614,15 +618,15 @@ function initializeSocket() {
     showNotification(`${userName} está en modo solo escuchar`);
   });
 
-  // Compartir pantalla: se enfoca automáticamente a quien comparte
+  // Compartir pantalla: quien comparte pasa al centro y se ve completo (sin recortar)
   socket.on('user-screen-share-started', ({ socketId }) => {
     const datos = participants.get(socketId);
     showNotification(`${datos ? datos.userName : 'Un participante'} está compartiendo su pantalla`);
-    if (currentLayout === 'grid') pinVideoById(socketId);
+    pantallaCompartida(socketId, true);
   });
 
   socket.on('user-screen-share-stopped', ({ socketId }) => {
-    if (currentLayout === 'spotlight' && pinnedVideoId === socketId) setLayoutMode('grid');
+    pantallaCompartida(socketId, false);
   });
 
   // Aviso de grabación para todos los participantes
@@ -709,7 +713,10 @@ async function _crearPeer(socketId, isInitiator) {
 
   const pc = new RTCPeerConnection(ICE_SERVERS);
   peerConnections.set(socketId, pc);
-  const estado = { polite: !isInitiator, creandoOferta: false, ignorarOferta: false, aplicandoRespuesta: false, cortes: !isInitiator, intentosIce: 0 };
+  // Quién cede ante ofertas simultáneas se decide por los ids de sesión: siempre uno de cada par,
+  // incluso si los dos entran a la vez y ambos se creen "iniciadores"
+  const cede = String(socket.id) < String(socketId);
+  const estado = { polite: cede, creandoOferta: false, ignorarOferta: false, aplicandoRespuesta: false, cortes: cede, intentosIce: 0 };
   _negociacion.set(socketId, estado);
 
   // Agregar pistas locales; si falta cámara o micrófono, igual se reciben los del otro participante
@@ -795,6 +802,9 @@ function removePeerConnection(socketId) {
   }
   _negociacion.delete(socketId);
   _candidatosPendientes.delete(socketId);
+  _pantallasCompartidas.delete(socketId);
+  if (!_pantallasCompartidas.size) _antesDePantalla = null;
+  if (_pinPendiente === socketId) _pinPendiente = null;
   detenerAnalisisVoz(socketId);
   // Si el video que se va era el enfocado, volver a modo cuadrícula
   if (currentLayout !== 'grid' && pinnedVideoId === socketId) {
@@ -974,6 +984,13 @@ function addRemoteVideo(socketId, stream) {
     } else {
       videosGrid.appendChild(wrapper);
     }
+
+    video.addEventListener('resize', evaluarSugerenciaGiro);
+    if (_pantallasCompartidas.has(socketId)) wrapper.classList.add('screen-share');
+    if (_pinPendiente === socketId) {
+      _pinPendiente = null;
+      pinVideoDePantalla(socketId);
+    }
   } else {
     // Actualizar stream si ya existe
     const video = wrapper.querySelector('video');
@@ -1081,20 +1098,27 @@ async function toggleScreenShare() {
     try {
       screenStream = await navigator.mediaDevices.getDisplayMedia({
         video: {
-          cursor: 'always'
+          cursor: 'always',
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
+          frameRate: { ideal: 15, max: 30 }
         },
         audio: false
       });
 
       const screenTrack = screenStream.getVideoTracks()[0];
+      // 'detail' prioriza la nitidez del texto sobre la fluidez
+      if ('contentHint' in screenTrack) screenTrack.contentHint = 'detail';
       isScreenSharing = true;
       await enviarPistaDeVideo(screenTrack);
+      ajustarEnvioPantalla(true);
 
       // Actualizar video local
       const localVideo = document.querySelector('#local-video-wrapper video');
       if (localVideo) {
         localVideo.srcObject = screenStream;
       }
+      marcarPantalla('local', true);
 
       // Manejar cuando el usuario deja de compartir
       screenTrack.onended = () => {
@@ -1125,7 +1149,8 @@ function stopScreenShare() {
   isScreenSharing = false;
 
   // Restaurar la cámara (o dejar de enviar video si no hay cámara)
-  enviarPistaDeVideo(localStream ? localStream.getVideoTracks()[0] || null : null);
+  enviarPistaDeVideo(localStream ? localStream.getVideoTracks()[0] || null : null).then(() => ajustarEnvioPantalla(false));
+  marcarPantalla('local', false);
 
   // Restaurar video local
   const localVideo = document.querySelector('#local-video-wrapper video');
@@ -1198,6 +1223,8 @@ function limpiarSala() {
   _candidatosPendientes.clear();
   clearInterval(_qualityInterval);
   _qualityInterval = null;
+  clearTimeout(_temporizadorControles);
+  ocultarSugerenciaGiro();
   detenerTodoElAnalisisDeVoz();
 
   // Quitar la presencia de la sala
@@ -1869,6 +1896,226 @@ function pinVideoById(videoId) {
   } else {
     const wrapperId = videoId === 'local' ? 'local-video-wrapper' : `video-${videoId}`;
     switchSpotlightTo(wrapperId);
+  }
+}
+
+// ============================================
+// CUADRÍCULA AJUSTADA (mosaicos casi cuadrados, sin recortes de pantalla)
+// ============================================
+
+// Calcula columnas y tamaño de cada mosaico para que todos quepan en la pantalla del dispositivo
+function ajustarCuadricula() {
+  const grid = document.getElementById('videosGrid');
+  if (!grid || grid.style.display === 'none') return;
+  const total = grid.children.length;
+  const ancho = grid.clientWidth, alto = grid.clientHeight;
+  if (!total || !ancho || !alto) return;
+
+  const margen = 8;
+  const util = { w: ancho - margen * 2, h: alto - margen * 2 };
+  const relacion = ancho >= alto ? 4 / 3 : 1;
+  let mejor = { w: 0, h: 0, cols: 1 };
+  for (let cols = 1; cols <= total; cols++) {
+    const filas = Math.ceil(total / cols);
+    const maxW = (util.w - margen * (cols - 1)) / cols;
+    const maxH = (util.h - margen * (filas - 1)) / filas;
+    const w = Math.min(maxW, maxH * relacion);
+    if (w > mejor.w) mejor = { w, h: w / relacion, cols };
+  }
+
+  // Si no caben con un tamaño razonable, se mantiene el mínimo y la lista se desplaza
+  const MINIMO = 120;
+  if (mejor.w < MINIMO) {
+    const w = Math.min(MINIMO, util.w);
+    mejor = { w, h: w / relacion, cols: Math.max(1, Math.floor((util.w + margen) / (w + margen))) };
+  }
+  grid.style.setProperty('--cols', mejor.cols);
+  grid.style.setProperty('--tile-w', `${Math.floor(mejor.w)}px`);
+  grid.style.setProperty('--tile-h', `${Math.floor(mejor.h)}px`);
+}
+
+let _vistaAjustada = false;
+
+function iniciarVistaAjustada() {
+  if (_vistaAjustada) return;
+  const grid = document.getElementById('videosGrid');
+  const sala = document.getElementById('videoConference');
+  if (!grid || !sala) return;
+  _vistaAjustada = true;
+
+  if (window.ResizeObserver) new ResizeObserver(ajustarCuadricula).observe(grid);
+  new MutationObserver(ajustarCuadricula).observe(grid, { childList: true });
+  window.addEventListener('resize', () => { ajustarCuadricula(); evaluarSugerenciaGiro(); });
+  window.addEventListener('orientationchange', () => setTimeout(() => { ajustarCuadricula(); evaluarSugerenciaGiro(); }, 300));
+
+  // Cualquier toque, movimiento o tecla muestra los controles; se ocultan tras 3 s sin uso
+  ['pointerdown', 'pointermove', 'touchstart', 'keydown', 'wheel'].forEach(evento => {
+    sala.addEventListener(evento, mostrarControles, { passive: true });
+  });
+  ['.top-bar', '.bottom-controls'].forEach(selector => {
+    const barra = sala.querySelector(selector);
+    if (!barra) return;
+    barra.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') _controlesBajoCursor = true; });
+    barra.addEventListener('pointerleave', () => { _controlesBajoCursor = false; mostrarControles(); });
+  });
+  ajustarCuadricula();
+}
+
+// ============================================
+// CONTROLES QUE SE OCULTAN SOLOS
+// ============================================
+
+const OCULTAR_CONTROLES_MS = 3000;
+let _temporizadorControles = null;
+let _controlesBajoCursor = false;
+
+function controlesEnUso() {
+  const panel = document.getElementById('sidePanel');
+  const reacciones = document.getElementById('reactionsPanel');
+  const flotante = document.querySelector('.participants-floating.show');
+  const activo = document.activeElement;
+  return _controlesBajoCursor || viewOptionsOpen ||
+    (panel && panel.classList.contains('open')) ||
+    (reacciones && reacciones.style.display !== 'none' && reacciones.style.display !== '') ||
+    !!flotante ||
+    (activo && /^(INPUT|TEXTAREA|SELECT)$/.test(activo.tagName));
+}
+
+function mostrarControles() {
+  const sala = document.getElementById('videoConference');
+  if (!sala) return;
+  sala.classList.remove('chrome-hidden');
+  clearTimeout(_temporizadorControles);
+  _temporizadorControles = setTimeout(ocultarControles, OCULTAR_CONTROLES_MS);
+}
+
+function ocultarControles() {
+  const sala = document.getElementById('videoConference');
+  if (!sala || sala.style.display === 'none') return;
+  if (controlesEnUso()) {
+    _temporizadorControles = setTimeout(ocultarControles, OCULTAR_CONTROLES_MS);
+    return;
+  }
+  sala.classList.add('chrome-hidden');
+}
+
+// ============================================
+// PANTALLA COMPARTIDA
+// ============================================
+
+const _pantallasCompartidas = new Set(); // 'local' | socketId
+let _pinPendiente = null;                // quien comparte pero aún no tiene video en pantalla
+let _antesDePantalla = null;             // vista que había antes de enfocar la pantalla compartida
+
+function envolturaDe(id) {
+  return document.getElementById(id === 'local' ? 'local-video-wrapper' : `video-${id}`);
+}
+
+function marcarPantalla(id, activa) {
+  if (activa) _pantallasCompartidas.add(id); else _pantallasCompartidas.delete(id);
+  const envoltura = envolturaDe(id);
+  if (envoltura) envoltura.classList.toggle('screen-share', activa);
+}
+
+// Pasa al centro a quien comparte; si ya hay una vista enfocada, la reemplaza
+function pinVideoDePantalla(id) {
+  if (!_antesDePantalla) _antesDePantalla = { layout: currentLayout, pinned: pinnedVideoId };
+  if (currentLayout !== 'grid') exitSpotlightMode();
+  setLayoutMode('spotlight', id);
+  _giroDescartado = false;
+  evaluarSugerenciaGiro();
+}
+
+function pantallaCompartida(socketId, activa) {
+  marcarPantalla(socketId, activa);
+  if (activa) {
+    if (envolturaDe(socketId)) pinVideoDePantalla(socketId);
+    else _pinPendiente = socketId;
+    return;
+  }
+  if (_pinPendiente === socketId) _pinPendiente = null;
+  if (pinnedVideoId !== socketId || !_antesDePantalla) {
+    if (!_pantallasCompartidas.size) _antesDePantalla = null;
+    evaluarSugerenciaGiro();
+    return;
+  }
+  const antes = _antesDePantalla;
+  _antesDePantalla = null;
+  if (antes.layout === 'grid') exitSpotlightMode();
+  else {
+    exitSpotlightMode();
+    setLayoutMode(antes.layout, antes.layout === 'spotlight' ? antes.pinned : null);
+  }
+  evaluarSugerenciaGiro();
+}
+
+// Al compartir, se prioriza la nitidez y un ancho de banda mayor para que el texto sea legible
+async function ajustarEnvioPantalla(esPantalla) {
+  await Promise.all([...peerConnections.values()].map(async pc => {
+    const emisor = pc.getSenders().find(s => s.track && s.track.kind === 'video');
+    if (!emisor) return;
+    try {
+      const parametros = emisor.getParameters();
+      if (!parametros.encodings || !parametros.encodings.length) parametros.encodings = [{}];
+      parametros.encodings[0].maxBitrate = esPantalla ? 2500000 : 1200000;
+      parametros.degradationPreference = esPantalla ? 'maintain-resolution' : 'balanced';
+      await emisor.setParameters(parametros);
+    } catch (err) {
+      console.warn('No se pudo ajustar la calidad de envío:', err.message);
+    }
+  }));
+}
+
+// ============================================
+// SUGERENCIA: GIRAR EL CELULAR PARA PANTALLAS MUY ANCHAS
+// ============================================
+
+let _giroDescartado = false;
+let _temporizadorGiro = null;
+
+function ocultarSugerenciaGiro() {
+  clearTimeout(_temporizadorGiro);
+  _temporizadorGiro = null;
+  const aviso = document.getElementById('rotateHint');
+  if (aviso) aviso.style.display = 'none';
+}
+
+function cerrarSugerenciaGiro() {
+  _giroDescartado = true;
+  ocultarSugerenciaGiro();
+}
+
+function evaluarSugerenciaGiro() {
+  const aviso = document.getElementById('rotateHint');
+  if (!aviso) return;
+  const vertical = window.innerHeight > window.innerWidth;
+  if (!vertical) {
+    _giroDescartado = false;
+    ocultarSugerenciaGiro();
+    return;
+  }
+  const tactil = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+  const enfocada = pinnedVideoId && pinnedVideoId !== 'local' && _pantallasCompartidas.has(pinnedVideoId) ? envolturaDe(pinnedVideoId) : null;
+  const video = enfocada ? enfocada.querySelector('video') : null;
+  const ancha = !!video && video.videoWidth > 0 && video.videoWidth / video.videoHeight >= 1.4;
+  if (!tactil || !ancha) {
+    ocultarSugerenciaGiro();
+    return;
+  }
+  if (_giroDescartado || aviso.style.display === 'flex') return;
+  aviso.style.display = 'flex';
+  _temporizadorGiro = setTimeout(() => { _giroDescartado = true; ocultarSugerenciaGiro(); }, 9000);
+}
+
+// En Android se puede bloquear en horizontal desde pantalla completa; en iPhone hay que girarlo a mano
+async function girarAHorizontal() {
+  cerrarSugerenciaGiro();
+  try {
+    const sala = document.getElementById('videoConference');
+    if (!document.fullscreenElement) await sala.requestFullscreen();
+    await screen.orientation.lock('landscape');
+  } catch (err) {
+    showNotification('Gira tu celular de lado para ver la pantalla completa');
   }
 }
 

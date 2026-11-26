@@ -1070,6 +1070,187 @@
       .thumbnails-strip-container { height: 62px; }
       .thumbnails-strip-container .video-wrapper { width: 90px !important; height: 56px !important; }
     }
+
+    /* ===================================================
+       DISEÑO TIPO TEAMS / ZOOM
+       - Los videos ocupan toda la pantalla; las barras flotan encima y se ocultan solas.
+       - La cuadrícula calcula el tamaño de cada mosaico (--tile-w / --tile-h) desde JS.
+       - La pantalla compartida se muestra completa (contain), nunca recortada.
+    =================================================== */
+    #videoConference.video-container {
+      height: 100vh;
+      height: 100dvh;
+      min-height: 0;
+      overflow: hidden;
+      background: #0b1220;
+    }
+    #videoConference .videos-area {
+      position: relative;
+      min-width: 0;
+      padding: 0;
+      gap: 0;
+      overflow: hidden;
+    }
+
+    #videoConference .top-bar,
+    #videoConference .bottom-controls {
+      position: absolute;
+      z-index: 30;
+      background: rgba(15, 23, 42, 0.78);
+      -webkit-backdrop-filter: blur(8px);
+      backdrop-filter: blur(8px);
+      color: #fff;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+    }
+    #videoConference .top-bar {
+      top: 8px;
+      left: 8px;
+      right: 8px;
+      padding: 8px 12px;
+      flex-direction: row;
+      align-items: center;
+      gap: 10px;
+      border-radius: 12px;
+    }
+    #videoConference .room-info h2 { color: #fff; font-size: 15px; margin: 0 0 2px; }
+    #videoConference .room-info p { color: #cbd5e1; font-size: 12px; margin: 0; }
+    #videoConference .top-controls { width: auto; justify-content: flex-end; }
+    #videoConference .view-options-btn { background: rgba(255, 255, 255, 0.14); color: #fff; }
+    #videoConference .view-options-btn:hover,
+    #videoConference .view-options-btn.active { background: #667eea; }
+    #videoConference .top-controls .control-btn { width: 36px; height: 36px; font-size: 15px; }
+
+    #videoConference .bottom-controls {
+      left: 50%;
+      bottom: 10px;
+      transform: translateX(-50%);
+      width: max-content;
+      max-width: calc(100% - 16px);
+      padding: 8px 12px;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: center;
+      border-radius: 18px;
+    }
+    #videoConference .bottom-controls .control-btn { width: 44px; height: 44px; font-size: 17px; flex-shrink: 0; }
+    #videoConference .bottom-controls .control-btn.leave-btn { width: 56px; border-radius: 22px; order: 0; }
+
+    /* Controles ocultos tras 3 s sin usarlos; un toque en la pantalla los devuelve */
+    #videoConference.chrome-hidden .top-bar { opacity: 0; transform: translateY(-130%); pointer-events: none; }
+    #videoConference.chrome-hidden .bottom-controls { opacity: 0; transform: translate(-50%, 130%); pointer-events: none; }
+    #videoConference.chrome-hidden .thumbnails-strip-container { opacity: 0; pointer-events: none; }
+    #videoConference.chrome-hidden .video-pin-overlay,
+    #videoConference.chrome-hidden .connection-quality { opacity: 0; pointer-events: none; }
+    #videoConference.chrome-hidden .spotlight-area .video-label { opacity: 0; }
+    #videoConference .video-label { transition: opacity 0.25s ease; }
+    #videoConference .video-pin-overlay,
+    #videoConference .connection-quality { transition: opacity 0.25s ease; }
+
+    #videoConference .recording-banner {
+      position: absolute;
+      top: 66px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 31;
+      width: max-content;
+      max-width: calc(100% - 16px);
+      padding: 6px 12px;
+      font-size: 13px;
+      transition: top 0.25s ease;
+    }
+    #videoConference.chrome-hidden .recording-banner { top: 8px; }
+
+    /* Cuadrícula: mosaicos casi cuadrados, todos visibles sin desplazarse cuando es posible */
+    #videoConference .videos-grid {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      grid-template-columns: repeat(var(--cols, 1), var(--tile-w, 100%));
+      grid-auto-rows: var(--tile-h, 100%);
+      gap: 8px;
+      padding: 8px;
+      justify-content: center;
+      align-content: start;
+      align-content: safe center;
+      overflow: auto;
+      max-height: none;
+    }
+    #videoConference .videos-grid .video-wrapper {
+      width: 100%;
+      height: 100%;
+      min-height: 0;
+      aspect-ratio: auto;
+    }
+
+    /* Enfoque y pantalla compartida: se ve todo el contenido, con franjas si hace falta */
+    #videoConference .spotlight-area {
+      position: absolute;
+      inset: 0;
+      min-height: 0;
+      border-radius: 0;
+      background: #000;
+    }
+    #videoConference .spotlight-area .video-wrapper video,
+    #videoConference .video-wrapper.screen-share video {
+      object-fit: contain;
+      background: #000;
+    }
+    #videoConference .video-wrapper.screen-share { background: #000; }
+    #videoConference .thumbnails-strip-container {
+      position: absolute;
+      top: 66px;
+      left: 8px;
+      right: 8px;
+      z-index: 20;
+      height: auto;
+      transition: opacity 0.25s ease;
+    }
+
+    /* Sugerencia de girar el celular al ver una pantalla muy ancha */
+    .rotate-hint {
+      display: none;
+      position: absolute;
+      top: 66px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 32;
+      width: calc(100% - 16px);
+      max-width: 460px;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: #1e3a8a;
+      color: #fff;
+      font-size: 13px;
+      line-height: 1.35;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+    }
+    .rotate-hint > i { font-size: 20px; flex-shrink: 0; }
+    .rotate-hint span { flex: 1; }
+    .rotate-hint button {
+      border: 0;
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      background: #fff;
+      color: #1e3a8a;
+      flex-shrink: 0;
+    }
+    .rotate-hint button.rotate-close { background: transparent; color: #fff; padding: 4px 8px; font-size: 18px; }
+    #videoConference.chrome-hidden .rotate-hint { top: 8px; }
+
+    @media (max-width: 768px) {
+      #videoConference .bottom-controls { bottom: 6px; padding: 6px 8px; gap: 6px; }
+      #videoConference .bottom-controls .control-btn { width: 42px; height: 42px; font-size: 16px; }
+      #videoConference .bottom-controls .control-btn.leave-btn { width: 52px; }
+      #videoConference .top-bar { top: 6px; left: 6px; right: 6px; }
+      #videoConference .thumbnails-strip-container,
+      #videoConference .recording-banner,
+      .rotate-hint { top: 60px; }
+    }
   </style>
 </head>
 <body>
@@ -1136,6 +1317,13 @@
     <div class="videos-area">
       <!-- Aviso de grabación (visible para todos) -->
       <div id="recordingBanner" class="recording-banner" role="status"><i class="fas fa-circle"></i> Esta clase se está grabando</div>
+      <!-- Sugerencia al ver una pantalla compartida muy ancha desde un celular vertical -->
+      <div id="rotateHint" class="rotate-hint" role="status">
+        <i class="fas fa-sync-alt"></i>
+        <span>Esta pantalla es muy ancha. Gira tu celular en horizontal para verla completa.</span>
+        <button type="button" onclick="girarAHorizontal()">Girar</button>
+        <button type="button" class="rotate-close" onclick="cerrarSugerenciaGiro()" aria-label="Cerrar">&times;</button>
+      </div>
       <!-- Barra superior -->
       <div class="top-bar">
         <div class="room-info">
