@@ -5,7 +5,7 @@ const root = path.resolve(__dirname, '..');
 const destination = path.join(root, 'dist');
 const marker = path.join(destination, '.charlotte-static-build');
 const publicDirectories = [
-    'components', 'css', 'js', 'fotos', 'galeria graduados',
+    'components', 'css', 'js', 'img', 'fotos', 'galeria graduados',
     'Trabajos belleza', 'Trabajos panadería', 'videos', 'cuestionarios y evaluaciones'
 ];
 const publicExtensions = new Set([
@@ -13,7 +13,7 @@ const publicExtensions = new Set([
     '.avif', '.svg', '.ico', '.mp4', '.webm', '.mp3', '.ogg', '.wav',
     '.pdf', '.docx', '.woff', '.woff2', '.ttf', '.eot', '.xml', '.txt'
 ]);
-const rootScripts = new Set(['script.js', 'load-components.js', 'pwa.js', 'sw.js']);
+const rootScripts = new Set(['script.js', 'load-components.js', 'pwa.js', 'sw.js', 'public-site.js', 'programa.js', 'galeria.js', 'galeria-data.js']);
 const files = new Map();
 
 function collect(relativeDirectory) {

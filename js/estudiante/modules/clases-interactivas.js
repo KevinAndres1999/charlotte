@@ -6,7 +6,7 @@
  * Los estilos viven en css/clases-interactivas.css.
  */
 
-import { collection, query, where, getDocs, doc, setDoc, addDoc } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-firestore.js';
+import { collection, query, where, getDocs, doc, setDoc } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-firestore.js';
 import { construirCrucigrama, renderizarCrucigrama, activarCrucigrama } from './crucigrama.js';
 import { generarSopa, lineaSopa, palabraSeleccionada, normalizarPalabraSopa } from './sopa-letras.js';
 
@@ -16,6 +16,8 @@ let currentClaseInteractivaViewing = null;
 let currentSectionIndex = 0;
 let estudianteProgressoClases = {};
 let ultimoModuloCargado = null;
+let cargaModuloInteractivo = 0;
+let listaInteractivaEnModulo = false;
 let navegando = false;
 let animandoPagina = false;
 let temporizadorPagina = null;
@@ -200,8 +202,20 @@ async function cargarProgresoEstudiante(currentUser) {
             estudianteProgressoClases[progreso.claseId] = progreso;
         });
     } catch (progresoError) {
-        console.log('Nota: No hay datos de progreso o la colección no existe aún');
+        estudianteProgressoClases = {};
+        throw progresoError;
     }
+}
+
+function clasesInteractivasDisponibles(clases, currentUser, modulo = null) {
+    const publicadas = clases.filter(clase => {
+        const estado = String(clase.estado || '').trim().toLowerCase();
+        const tieneHorarioRestringido = (Array.isArray(clase.horarios) && clase.horarios.length > 0) ||
+            (Array.isArray(clase.visiblePara) && clase.visiblePara.length > 0);
+        return clase.visible === true && (estado === 'publicada' || estado === 'publicado') &&
+            (!modulo || clase.modulo === modulo) && (!tieneHorarioRestringido || currentUser.horario);
+    });
+    return window.filtrarClasesPorAcceso(publicadas);
 }
 
 function calcularPorcentajeClase(clase, progreso) {
@@ -273,22 +287,17 @@ async function loadClasesInteractivas(selectedModulo = null) {
         ultimoModuloCargado = selectedModulo;
         container.innerHTML = estadoHtml('fa-spinner fa-spin', 'Cargando clases interactivas...');
 
-        // Verificar si hay clases, si no hay, crear una de prueba
-        const todosClases = await getDocs(collection(db, 'clasesInteractivas'));
-        if (todosClases.size === 0) {
-            await crearClaseInteractivaDePrueba();
-        }
-
-        // Filtrar por módulo y visibilidad (sin filtrar por 'estado': algunas clases siguen en 'borrador')
+        listaInteractivaEnModulo = false;
         const q = selectedModulo
             ? query(collection(db, 'clasesInteractivas'), where('modulo', '==', selectedModulo), where('visible', '==', true))
             : query(collection(db, 'clasesInteractivas'), where('visible', '==', true));
 
         const clasesSnapshot = await getDocs(q);
-        allClasesInteractivas = [];
+        const clases = [];
         clasesSnapshot.forEach(docSnap => {
-            allClasesInteractivas.push({ id: docSnap.id, ...docSnap.data() });
+            clases.push({ id: docSnap.id, ...docSnap.data() });
         });
+        allClasesInteractivas = clasesInteractivasDisponibles(clases, currentUser, selectedModulo);
 
         await cargarProgresoEstudiante(currentUser);
         renderClasesInteractivas();
@@ -658,9 +667,8 @@ function cerrarVisorClaseInteractiva(guardar = true) {
     clasifSeleccion = {};
     sopaEstado = {};
 
-    if (allClasesInteractivas.length > 0 && document.getElementById('clasesInteractivasContainer')) {
-        renderClasesInteractivas();
-    }
+    if (listaInteractivaEnModulo) renderClasesInteractivasModulo();
+    else if (document.getElementById('clasesInteractivasContainer')) renderClasesInteractivas();
 }
 
 /**
@@ -1481,7 +1489,6 @@ function mostrarResultadoClase(clase, notaData) {
 
 function ciCerrarResultado() {
     cerrarVisorClaseInteractiva(false);
-    loadClasesInteractivas(ultimoModuloCargado);
 }
 
 /**
@@ -1639,58 +1646,13 @@ function calcularNotaClase() {
     };
 }
 
-/* ==========================================================================
-   Integración con la sección de Clases (módulos 3 y 4)
-   ========================================================================== */
-
-/**
- * Inicializar módulos 3 y 4 para mostrar clases interactivas
- */
-function initializarModulosInteractivos() {
-    if (typeof document !== 'undefined') {
-        window.handleModuloClick = function(numeroModulo) {
-            const moduloId = 'modulo' + numeroModulo;
-            if (numeroModulo >= 3) {
-                loadClasesInteractivas(moduloId);
-            }
-        };
-
-        // Buscar y agregar listeners a módulos cuando se carguen dinámicamente
-        const observer = new MutationObserver(() => {
-            const moduloCards = document.querySelectorAll('.modulo-card.modulo3, .modulo-card.modulo4');
-            moduloCards.forEach(card => {
-                if (!card.dataset.interactivoListenerAdded) {
-                    const programa = card.dataset.programa || 'Panadería y Pastelería';
-                    const numeroModulo = card.classList.contains('modulo3') ? 3 : 4;
-
-                    card.onclick = () => {
-                        window.handleModuloClick(numeroModulo, programa);
-                    };
-
-                    card.dataset.interactivoListenerAdded = 'true';
-                }
-            });
-        });
-
-        const target = document.body || document.documentElement;
-        if (target) {
-            observer.observe(target, { childList: true, subtree: true });
-        }
-    }
-}
-
-if (typeof document !== 'undefined' && typeof window !== 'undefined') {
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', initializarModulosInteractivos);
-    } else {
-        initializarModulosInteractivos();
-    }
-}
-
 /**
  * Cargar y mostrar clases interactivas por módulo en la sección de clases
  */
-async function loadClasesInteractivasPorModulo(modulo, programa) {
+async function loadClasesInteractivasPorModulo(modulo) {
+    const solicitud = ++cargaModuloInteractivo;
+    const container = document.getElementById('clasesInteractivasModuloContainer');
+    if (!container) return;
     try {
         const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
         if (!currentUser) {
@@ -1698,132 +1660,45 @@ async function loadClasesInteractivasPorModulo(modulo, programa) {
             return;
         }
 
-        // Mostrar selector de módulos oculto y contenido visible
-        const modulosSelector = document.getElementById('modulosSelector');
-        const clasesContent = document.getElementById('clasesContent');
-        if (modulosSelector) modulosSelector.style.display = 'none';
-        if (clasesContent) clasesContent.style.display = 'block';
-
-        const clasesContainer = document.getElementById('clasesContainer');
-        if (!clasesContainer) return;
-
-        clasesContainer.innerHTML = estadoHtml('fa-spinner fa-spin', 'Cargando clases interactivas...');
+        container.innerHTML = estadoHtml('fa-spinner fa-spin', 'Cargando clases interactivas...');
 
         const clasesSnapshot = await getDocs(collection(db, 'clasesInteractivas'));
-        const clasesDelModulo = [];
-
+        if (solicitud !== cargaModuloInteractivo) return;
+        const clases = [];
         clasesSnapshot.forEach(docSnap => {
-            const clase = { id: docSnap.id, ...docSnap.data() };
-            if (clase.visible === true && clase.programa === programa && clase.modulo === modulo) {
-                clasesDelModulo.push(clase);
-            }
+            clases.push({ id: docSnap.id, ...docSnap.data() });
         });
-
-        if (clasesDelModulo.length === 0) {
-            clasesContainer.innerHTML = estadoHtml('fa-inbox', 'No hay clases interactivas disponibles para este módulo.');
-            return;
-        }
-
-        // iniciarClaseInteractiva busca la clase en allClasesInteractivas
-        allClasesInteractivas = clasesDelModulo;
+        const disponibles = clasesInteractivasDisponibles(clases, currentUser, modulo);
         await cargarProgresoEstudiante(currentUser);
-
-        clasesContainer.innerHTML = clasesDelModulo
-            .map(clase => tarjetaClaseHtml(clase, estudianteProgressoClases[clase.id] || {}))
-            .join('');
+        if (solicitud !== cargaModuloInteractivo) return;
+        allClasesInteractivas = disponibles;
+        listaInteractivaEnModulo = true;
+        renderClasesInteractivasModulo();
 
     } catch (error) {
+        if (solicitud !== cargaModuloInteractivo) return;
         console.error('Error cargando clases interactivas por módulo:', error);
-        const clasesContainer = document.getElementById('clasesContainer');
-        if (clasesContainer) {
-            clasesContainer.innerHTML = estadoHtml('fa-circle-exclamation', 'Error al cargar las clases.', true);
-        }
+        container.innerHTML = estadoHtml('fa-circle-exclamation', 'Error al cargar las clases interactivas.', true);
     }
+}
+
+function renderClasesInteractivasModulo() {
+    const container = document.getElementById('clasesInteractivasModuloContainer');
+    if (!container) return;
+    container.innerHTML = allClasesInteractivas.length
+        ? allClasesInteractivas.map(clase => tarjetaClaseHtml(clase, estudianteProgressoClases[clase.id] || {})).join('')
+        : estadoHtml('fa-inbox', 'No hay clases interactivas disponibles para este módulo.');
 }
 
 /**
  * Volver al selector de módulos desde clases interactivas
  */
 function volverAModulosDesdeInteractivas() {
+    cargaModuloInteractivo++;
     const modulosSelector = document.getElementById('modulosSelector');
     const clasesContent = document.getElementById('clasesContent');
     if (modulosSelector) modulosSelector.style.display = '';
     if (clasesContent) clasesContent.style.display = 'none';
-}
-
-/**
- * Crear una clase interactiva de prueba si no hay clases en Firestore
- * Útil para inicializar el sistema
- */
-async function crearClaseInteractivaDePrueba() {
-    try {
-        const todosClases = await getDocs(collection(db, 'clasesInteractivas'));
-
-        if (todosClases.size === 0) {
-            const clasePrueba = {
-                titulo: 'Introducción a las Clases Interactivas',
-                programa: 'Belleza y Panadería',
-                modulo: 'modulo3',
-                temasBase: 'Fundamentos de aprendizaje interactivo',
-                visible: true,
-                estado: 'publicada',
-                creada: new Date(),
-                secciones: [
-                    {
-                        numero: 1,
-                        titulo: '¿Qué son las Clases Interactivas?',
-                        contenido: 'Las clases interactivas son una herramienta educativa moderna que combina teoría y práctica en un mismo espacio. Permiten al estudiante aprender de forma activa, resolviendo ejercicios y recibiendo retroalimentación inmediata. Esta metodología ha demostrado mejorar significativamente la retención del conocimiento y la comprensión de conceptos complejos.',
-                        imagenDescripcion: 'Ilustración de un estudiante interactuando con contenido educativo',
-                        actividad: {
-                            tipo: 'verdadero_falso',
-                            titulo: 'Actividad 1: Conceptos Básicos',
-                            instruccion: 'Indica si las siguientes afirmaciones son verdaderas o falsas:',
-                            preguntas: [
-                                {
-                                    pregunta: 'Las clases interactivas permiten recibir retroalimentación inmediata',
-                                    respuestaCorrecta: true,
-                                    explicacion: 'Correcto, la retroalimentación inmediata es una característica clave de las clases interactivas.'
-                                },
-                                {
-                                    pregunta: 'Las clases interactivas solo utilizan texto escrito',
-                                    respuestaCorrecta: false,
-                                    explicacion: 'Incorrecto, las clases interactivas utilizan múltiples formatos de contenido.'
-                                }
-                            ]
-                        }
-                    },
-                    {
-                        numero: 2,
-                        titulo: 'Beneficios del Aprendizaje Interactivo',
-                        contenido: 'El aprendizaje interactivo tiene múltiples ventajas. Primero, mantiene al estudiante enganchado y motivado. Segundo, permite identificar rápidamente qué temas requieren refuerzo. Tercero, facilita la adquisición de competencias prácticas junto con conocimiento teórico. Los estudios demuestran que los estudiantes retienen hasta un 80% más información cuando aprenden de forma interactiva comparado con métodos tradicionales.',
-                        imagenDescripcion: 'Gráfico mostrando mejora en retención de conocimiento',
-                        actividad: {
-                            tipo: 'multiple',
-                            titulo: 'Actividad 2: Comprensión de Beneficios',
-                            instruccion: 'Selecciona la opción correcta:',
-                            preguntas: [
-                                {
-                                    pregunta: '¿Cuánto más de información retienen los estudiantes con aprendizaje interactivo?',
-                                    opciones: ['40%', '60%', '80%', '100%'],
-                                    respuestaCorrecta: 2,
-                                    explicacion: 'Según estudios, los estudiantes retienen hasta un 80% más información con aprendizaje interactivo.'
-                                }
-                            ]
-                        }
-                    }
-                ],
-                sedes: ['Sede Principal', 'Sede Virtual'],
-                horarios: ['Lunes 10:00', 'Miércoles 14:00']
-            };
-
-            await addDoc(collection(db, 'clasesInteractivas'), clasePrueba);
-            return true;
-        }
-        return false;
-    } catch (error) {
-        console.error('Error creando clase de prueba:', error);
-        return false;
-    }
 }
 
 // Exportar funciones globalmente (los handlers nuevos llevan prefijo "ci" para no

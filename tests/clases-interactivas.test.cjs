@@ -109,6 +109,84 @@ test('los handlers del módulo no pisan los globales de Actividades en app.js', 
     });
 });
 
+    test('solo muestra las interactivas publicadas del módulo y con acceso del estudiante', () => {
+        const app = fs.readFileSync(path.join(__dirname, '..', 'js', 'estudiante', 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+        const usuario = { programa: 'Belleza Integral', sede: 'Saquisilí', horario: 'Domingo Matutina' };
+        const ctx = { window: {}, console: { log() {} }, sessionStorage: { getItem: () => JSON.stringify(usuario) } };
+        vm.runInNewContext(
+            [extraer(app, 'normalizeVisibilityValue'), extraer(app, 'filterByUserAccess')].join('\n') +
+            '\nwindow.filtrarClasesPorAcceso = filterByUserAccess;\n' +
+            extraer(claseSource, 'clasesInteractivasDisponibles') +
+            '\nthis.filtrar = clasesInteractivasDisponibles;', ctx);
+        const base = { programa: 'Belleza Integral', modulo: 'modulo1', visible: true, estado: 'publicado',
+            visiblePara: ['Saquisilí-Domingo Matutina'] };
+        const clases = [
+            { ...base, id: 'permitida' },
+            { ...base, id: 'borrador', estado: 'borrador' },
+            { ...base, id: 'oculta', visible: false },
+            { ...base, id: 'otro-programa', programa: 'Panadería y Pastelería' },
+            { ...base, id: 'otro-modulo', modulo: 'modulo2' },
+            { ...base, id: 'otra-sede', visiblePara: ['Carapungo-Domingo Matutina'] },
+            { ...base, id: 'otro-horario', visiblePara: ['Saquisilí-Sábado Matutina'] }
+        ];
+        assert.deepEqual(Array.from(ctx.filtrar(clases, usuario, 'modulo1'), clase => clase.id), ['permitida']);
+        const sinHorario = { ...usuario, horario: '' };
+        assert.equal(ctx.filtrar([clases[0]], sinHorario, 'modulo1').length, 0);
+    });
+
+    test('el módulo muestra clases normales y carga las interactivas sin reemplazarlas', async () => {
+        const app = fs.readFileSync(path.join(__dirname, '..', 'js', 'estudiante', 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+        const comienzo = app.indexOf('async function loadClasesByModulo(');
+        const fin = app.indexOf('\nfunction showModulosSelectorEstudiante()', comienzo);
+        assert.ok(comienzo >= 0 && fin > comienzo);
+        const calls = [];
+        const elements = {};
+        for (const id of ['clasesContainer', 'modulosSelector', 'clasesContent']) elements[id] = { style: {} };
+        const ctx = {
+            console: { log() {}, error() {} },
+            document: { getElementById: id => elements[id], querySelector: () => ({}) },
+            sessionStorage: { getItem: () => JSON.stringify({ programa: 'Belleza Integral' }) },
+            localStorage: { getItem: () => null },
+            window: {
+                queryOptimized: async () => [{ id: 'normal', estado: 'publicado' }],
+                history: { pushState() {} },
+                loadClasesInteractivasPorModulo: modulo => calls.push(['interactivas', modulo])
+            },
+            where: () => ({}), normalizeVisibilityValue: v => String(v || '').toLowerCase(),
+            getReintentosDisponibles: async () => [],
+            filterByUserAccess: items => items,
+            getModuloName: value => value,
+            sortClases() {}, updateClasesStats() {}, renderClases() { calls.push(['normales', ctx.filteredClases.length]); },
+            allClases: [], filteredClases: []
+        };
+        vm.runInNewContext(app.slice(comienzo, fin) + '\nthis.load = loadClasesByModulo;', ctx);
+        await ctx.load('modulo1');
+        assert.deepEqual(calls, [['normales', 1], ['interactivas', 'modulo1']]);
+    });
+
+test('el listado interactivo aparece en su contenedor sin modificar clases normales', async () => {
+    const inicio = claseSource.indexOf('async function loadClasesInteractivasPorModulo(');
+    const fin = claseSource.indexOf('\n/**\n * Volver al selector', inicio);
+    assert.ok(inicio >= 0 && fin > inicio);
+    const interactivo = { innerHTML: '' };
+    const normal = { innerHTML: 'Clase normal existente' };
+    const ctx = {
+        console, db: {},
+        sessionStorage: { getItem: () => JSON.stringify({ programa: 'Belleza Integral', horario: 'Domingo' }) },
+        document: { getElementById: id => id === 'clasesInteractivasModuloContainer' ? interactivo : normal },
+        collection: () => ({}), getDocs: async () => ({ forEach: cb => cb({ id: 'interactiva', data: () => ({ titulo: 'IA' }) }) }),
+        clasesInteractivasDisponibles: clases => clases,
+        cargarProgresoEstudiante: async () => {},
+        tarjetaClaseHtml: clase => `<article>${clase.titulo}</article>`,
+        estadoHtml: (_icon, text) => text
+    };
+    vm.runInNewContext('let cargaModuloInteractivo = 0, listaInteractivaEnModulo = false, allClasesInteractivas = [], estudianteProgressoClases = {};\n' +
+        claseSource.slice(inicio, fin) + '\nthis.load = loadClasesInteractivasPorModulo;', ctx);
+    await ctx.load('modulo1');
+    assert.match(interactivo.innerHTML, /<article>IA<\/article>/);
+    assert.equal(normal.innerHTML, 'Clase normal existente');
+});
+
 function crearCalificador(clase) {
     const contexto = {
         generarSopa: sopa.api.generarSopa,

@@ -53,6 +53,23 @@ test('el primero entra solo y los siguientes reciben la lista y avisan a los dem
     await e.limpiar();
 });
 
+test('treinta participantes se anuncian, reciben la lista vigente y salen sin señales pendientes', async () => {
+    const e = entorno();
+    const docente = await e.unir('docente', { staff: true, name: 'Prof. Ana' });
+    const alumnos = [];
+    for (let index = 1; index <= 29; index++) {
+        alumnos.push(await e.unir(`alumno${index}`, { name: `Alumno ${index}` }));
+    }
+
+    assert.equal(alumnos.at(-1).de('room-joined')[0].participants.length, 29);
+    assert.equal(docente.de('user-joined').length, 29);
+    assert.equal(alumnos[0].de('user-joined').length, 28);
+
+    await e.limpiar();
+    const participantes = [...e.docs.keys()].filter(ruta => ruta.includes('/participants/'));
+    assert.equal(participantes.length, 0);
+});
+
 test('ofertas, respuestas y candidatos llegan al destinatario, en orden, y se borran al leerlos', async () => {
     const e = entorno();
     const docente = await e.unir('docente', { staff: true });

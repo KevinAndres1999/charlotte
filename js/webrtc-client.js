@@ -13,12 +13,14 @@ const ICE_RESPALDO = {
   ]
 };
 let ICE_SERVERS = ICE_RESPALDO;
+let ICE_ORIGIN = 'desconocido';
 
 async function cargarServidoresIce() {
   try {
     const guardado = JSON.parse(sessionStorage.getItem('vcIce') || 'null');
     if (guardado && guardado.hasta > Date.now()) {
       ICE_SERVERS = { iceServers: guardado.iceServers };
+      ICE_ORIGIN = guardado.origen || 'desconocido';
       return;
     }
     const token = await _authInfo.user.getIdToken();
@@ -27,7 +29,8 @@ async function cargarServidoresIce() {
     const datos = await respuesta.json();
     if (!Array.isArray(datos.iceServers) || !datos.iceServers.length) throw new Error('respuesta vacía');
     ICE_SERVERS = { iceServers: datos.iceServers };
-    sessionStorage.setItem('vcIce', JSON.stringify({ iceServers: datos.iceServers, hasta: Date.now() + ((datos.ttl || 600) * 500) }));
+    ICE_ORIGIN = datos.origen || 'desconocido';
+    sessionStorage.setItem('vcIce', JSON.stringify({ iceServers: datos.iceServers, origen: ICE_ORIGIN, hasta: Date.now() + ((datos.ttl || 600) * 500) }));
   } catch (err) {
     console.warn('No se pudieron pedir los servidores TURN; se usa el respaldo público:', err.message);
     ICE_SERVERS = ICE_RESPALDO;
@@ -218,13 +221,13 @@ async function loadRooms(silencioso = false) {
     errorContainer.innerHTML = '';
     roomsList.innerHTML = VideoUtils.ordenarSalas(salas, conteos).map(sala => {
       const estado = VideoUtils.estadoSala(sala, conteos[sala.id] || 0);
-      const lleno = (conteos[sala.id] || 0) >= (sala.maxParticipants || 50);
+      const lleno = (conteos[sala.id] || 0) >= (sala.maxParticipants || 30);
       const detalles = [sala.programa, ...(sala.sedes || []), ...(sala.horarios || [])].filter(Boolean);
       return `
         <article class="room-card${estado.codigo === 'vivo' ? ' is-live' : ''}">
           <div class="room-card-top">
             <span class="room-status" style="--estado:${estado.color}"><i class="fas fa-circle"></i> ${escapeHtml(estado.etiqueta)}</span>
-            <span class="room-count${lleno ? ' is-full' : ''}"><i class="fas fa-users"></i> ${conteos[sala.id] || 0}/${sala.maxParticipants || 50}</span>
+            <span class="room-count${lleno ? ' is-full' : ''}"><i class="fas fa-users"></i> ${conteos[sala.id] || 0}/${sala.maxParticipants || 30}</span>
           </div>
           <h3>${escapeHtml(sala.name)}</h3>
           <p>${escapeHtml(sala.description) || 'Sin descripción'}</p>
@@ -265,7 +268,11 @@ function mostrarPantalla(id) {
 async function obtenerMedios(dispositivos = {}) {
   const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
   if (dispositivos.audioId) audio.deviceId = { exact: dispositivos.audioId };
-  const video = { width: { ideal: 1280 }, height: { ideal: 720 } };
+  const video = {
+    width: { ideal: dispositivos.staff ? 1280 : 640 },
+    height: { ideal: dispositivos.staff ? 720 : 360 },
+    frameRate: { ideal: dispositivos.staff ? 24 : 15, max: dispositivos.staff ? 30 : 20 }
+  };
   if (dispositivos.videoId) video.deviceId = { exact: dispositivos.videoId };
   const intentos = [{ audio, video }, { audio, video: false }, { audio: false, video }];
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return new MediaStream();
@@ -381,6 +388,7 @@ function lobbyToggleMic() { lobbyEstado.mic = !lobbyEstado.mic; actualizarLobbyC
 
 async function lobbyCambiarDispositivo() {
   await iniciarVistaPrevia({
+    staff: _authInfo.isStaff,
     videoId: document.getElementById('lobbyCamSelect')?.value || undefined,
     audioId: document.getElementById('lobbyMicSelect')?.value || undefined
   });
@@ -420,7 +428,7 @@ async function abrirLobby(roomId) {
   lobbyEstado.mic = true;
   lobbyEstado.cam = true;
   mostrarPantalla('lobby');
-  await iniciarVistaPrevia();
+  await iniciarVistaPrevia({ staff: _authInfo.isStaff });
 }
 
 function lobbyVolver() {
@@ -441,12 +449,12 @@ async function confirmarEntrada() {
   const restaurar = () => { if (boton) { boton.disabled = false; boton.innerHTML = '<i class="fas fa-door-open"></i> Unirme ahora'; } };
   if (boton) { boton.disabled = true; boton.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Conectando...'; }
 
-  // Capacidad de la sala (el personal siempre puede entrar)
-  if (!_authInfo.isStaff && currentRoomData) {
+  // Todas las personas cuentan para el aforo, incluido el docente.
+  if (currentRoomData) {
     try {
       const desde = firebase.firestore.Timestamp.fromMillis(Date.now() - VideoUtils.VIGENCIA_PRESENCIA_MS);
       const presentes = await _db.collection('videoRooms').doc(currentRoomId).collection('participants').where('lastSeen', '>=', desde).get();
-      if (presentes.size >= (currentRoomData.maxParticipants || 12)) {
+      if (presentes.size >= (currentRoomData.maxParticipants || 30)) {
         restaurar();
         alert('La sala está llena. Inténtalo de nuevo en unos minutos.');
         return;
@@ -457,6 +465,9 @@ async function confirmarEntrada() {
   }
 
   await cargarServidoresIce();
+  if (ICE_ORIGIN !== 'metered' && ICE_ORIGIN !== 'propio') {
+    showNotification('La sala usará TURN público; para 30 participantes se recomienda el TURN privado.', 6000);
+  }
   await joinRoom(currentRoomId, currentRoomData ? currentRoomData.name : 'Sala');
   restaurar();
 }
@@ -504,7 +515,7 @@ function initializeSocket() {
 
     // Conectar con participantes existentes
     for (const participant of existingParticipants) {
-      await createPeerConnection(participant.socketId, true);
+      if (debeConectarCon(participant.isAdmin)) await createPeerConnection(participant.socketId, true);
     }
     updateParticipantsList();
   });
@@ -513,7 +524,7 @@ function initializeSocket() {
     console.log('Nuevo usuario:', userName, socketId);
     participants.set(socketId, { userName, isAdmin: !!isAdmin, isMuted: audio === false, handRaised: !!hand });
     if (screen) pantallaCompartida(socketId, true);
-    await createPeerConnection(socketId, false);
+    if (debeConectarCon(isAdmin)) await createPeerConnection(socketId, false);
     updateParticipantCount();
     updateParticipantsList();
     showNotification(`${userName} se unió a la sala`);
@@ -679,6 +690,19 @@ const _candidatosPendientes = new Map(); // socketId -> candidatos recibidos ant
 const _peersEnCreacion = new Map();    // socketId -> Promise<RTCPeerConnection>
 const _recordingBy = new Set();
 
+// Aula centralizada en navegador: los alumnos se conectan al personal, pero no entre sí.
+// Evita que una sala de 30 personas cree 435 conexiones bidireccionales.
+function debeConectarCon(esPersonalRemoto) {
+  return _authInfo.isStaff || esPersonalRemoto === true;
+}
+
+function topeBitrateVideo() {
+  if (isScreenSharing) return 1500000;
+  if (!_authInfo.isStaff) return 280000;
+  const receptores = peerConnections.size;
+  return receptores >= 20 ? 450000 : receptores >= 8 ? 600000 : 900000;
+}
+
 function obtenerPeer(socketId) {
   return Promise.resolve(peerConnections.get(socketId) || _peersEnCreacion.get(socketId) || null);
 }
@@ -724,6 +748,10 @@ async function _crearPeer(socketId, isInitiator) {
   const video = pistaDeVideoSaliente();
   if (audio) pc.addTrack(audio, localStream); else pc.addTransceiver('audio', { direction: 'recvonly' });
   if (video) pc.addTrack(video, localStream); else pc.addTransceiver('video', { direction: 'recvonly' });
+  await ajustarBitrateEmisor(pc);
+  peerConnections.forEach((conexion) => {
+    if (conexion !== pc) ajustarBitrateEmisor(conexion);
+  });
 
   // Manejar ICE candidates
   pc.onicecandidate = (event) => {
@@ -821,7 +849,7 @@ async function startLocalStream() {
   // Se reutiliza la vista previa del lobby (ya con los permisos y dispositivos elegidos)
   if (!localStream) {
     if (_vistaPreviaPendiente) await _vistaPreviaPendiente.catch(() => {});
-    localStream = previewStream || await obtenerMedios();
+    localStream = previewStream || await obtenerMedios({ staff: _authInfo.isStaff });
     previewStream = null;
   }
 
@@ -2057,13 +2085,27 @@ async function ajustarEnvioPantalla(esPantalla) {
     try {
       const parametros = emisor.getParameters();
       if (!parametros.encodings || !parametros.encodings.length) parametros.encodings = [{}];
-      parametros.encodings[0].maxBitrate = esPantalla ? 2500000 : 1200000;
+      parametros.encodings[0].maxBitrate = esPantalla ? 1500000 : topeBitrateVideo();
       parametros.degradationPreference = esPantalla ? 'maintain-resolution' : 'balanced';
       await emisor.setParameters(parametros);
     } catch (err) {
       console.warn('No se pudo ajustar la calidad de envío:', err.message);
     }
   }));
+}
+
+async function ajustarBitrateEmisor(pc) {
+  const emisor = pc.getSenders().find(s => s.track && s.track.kind === 'video');
+  if (!emisor || !emisor.getParameters) return;
+  const parametros = emisor.getParameters();
+  if (!parametros.encodings || !parametros.encodings.length) parametros.encodings = [{}];
+  parametros.encodings[0].maxBitrate = topeBitrateVideo();
+  parametros.degradationPreference = 'balanced';
+  try {
+    await emisor.setParameters(parametros);
+  } catch (err) {
+    console.warn('No se pudo fijar el bitrate inicial:', err.message);
+  }
 }
 
 // ============================================
@@ -2354,9 +2396,8 @@ async function _adjustVideoQuality(pc, socketId, pingMs) {
       enc.maxBitrate = 400000;
       enc.scaleResolutionDownBy = 2;
     } else {
-      // Red buena: calidad máxima
-      enc.maxBitrate = 1500000;
-      enc.scaleResolutionDownBy = 1;
+      enc.maxBitrate = Math.min(topeBitrateVideo(), 900000);
+      enc.scaleResolutionDownBy = _authInfo.isStaff && peerConnections.size >= 20 ? 1.35 : 1;
     }
     await videoSender.setParameters(params);
   } catch (e) { /* no soportado en este navegador */ }

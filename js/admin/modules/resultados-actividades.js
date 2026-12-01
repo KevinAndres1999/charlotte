@@ -77,14 +77,14 @@
         if (!select && !selectNoResp) return Promise.resolve();
 
         return Promise.all([
-            getDocs(collection(db, 'activities')).catch(() => []),
-            getDocs(collection(db, 'actividades_interactivas')).catch(() => [])
-        ]).then(([actSnapshot, iaSnapshot]) => {
-            const map = {};
-            actSnapshot.forEach(d => { map[d.id] = { ...d.data(), coleccion: 'activities' }; });
-            iaSnapshot.forEach(d => { map[d.id] = { ...d.data(), coleccion: 'actividades_interactivas' }; });
-
-            const actividades = Object.entries(map).map(([id, a]) => ({ id, titulo: a.titulo || a.nombre || 'Sin título' }));
+            getDocs(collection(db, 'activities')),
+            getDocs(collection(db, 'actividades_interactivas')),
+            getDocs(collection(db, 'clasesInteractivas'))
+        ]).then(([actSnapshot, iaSnapshot, clasesSnapshot]) => {
+            const actividades = [];
+            actSnapshot.forEach(d => actividades.push({ clave: `actividad:${d.id}`, titulo: d.data().titulo || d.data().nombre || 'Sin título' }));
+            iaSnapshot.forEach(d => actividades.push({ clave: `interactiva:${d.id}`, titulo: `${d.data().titulo || d.data().nombre || 'Sin título'} (interactiva)` }));
+            clasesSnapshot.forEach(d => actividades.push({ clave: `clase:${d.id}`, titulo: `${d.data().titulo || 'Sin título'} (actividad de clase interactiva)` }));
             actividades.sort((a, b) => a.titulo.localeCompare(b.titulo));
 
             const currentValue = select ? select.value : '';
@@ -92,12 +92,12 @@
 
             if (select) {
                 select.innerHTML = '<option value="">Todas las actividades</option>' +
-                    actividades.map(a => `<option value="${a.id}">${a.titulo}</option>`).join('');
+                    actividades.map(a => `<option value="${a.clave}">${a.titulo}</option>`).join('');
                 select.value = currentValue;
             }
             if (selectNoResp) {
                 selectNoResp.innerHTML = '<option value="">Seleccionar actividad</option>' +
-                    actividades.map(a => `<option value="${a.id}">${a.titulo}</option>`).join('');
+                    actividades.map(a => `<option value="${a.clave}">${a.titulo}</option>`).join('');
                 selectNoResp.value = currentNoResp;
             }
         });
@@ -111,10 +111,11 @@
         try {
             await loadActividadesSelect();
 
-            const [entregasSnap, entregasIASnap, usersSnap] = await Promise.all([
-                getDocs(collection(db, 'entregas')).catch(() => []),
-                getDocs(collection(db, 'entregas_interactivas')).catch(() => []),
-                getDocs(collection(db, 'users')).catch(() => [])
+            const [entregasSnap, entregasIASnap, progresoClasesSnap, usersSnap] = await Promise.all([
+                getDocs(collection(db, 'entregas')),
+                getDocs(collection(db, 'entregas_interactivas')),
+                getDocs(collection(db, 'clasesInteractivasProgreso')),
+                getDocs(collection(db, 'users'))
             ]);
 
             const usersMap = {};
@@ -125,26 +126,31 @@
             });
 
             const actividadesMap = {};
-            (await getDocs(collection(db, 'activities'))).forEach(d => { actividadesMap[d.id] = d.data(); });
-            (await getDocs(collection(db, 'actividades_interactivas'))).forEach(d => { actividadesMap[d.id] = d.data(); });
+            (await getDocs(collection(db, 'activities'))).forEach(d => { actividadesMap[`actividad:${d.id}`] = d.data(); });
+            (await getDocs(collection(db, 'actividades_interactivas'))).forEach(d => { actividadesMap[`interactiva:${d.id}`] = d.data(); });
+            (await getDocs(collection(db, 'clasesInteractivas'))).forEach(d => { actividadesMap[`clase:${d.id}`] = d.data(); });
 
             const entregas = [];
             entregasSnap.forEach(d => entregas.push({ id: d.id, ...d.data(), tipo: 'actividad' }));
             entregasIASnap.forEach(d => entregas.push({ id: d.id, ...d.data(), tipo: 'interactiva' }));
+            progresoClasesSnap.forEach(d => {
+                const data = d.data();
+                if (data.completada === true) entregas.push({ id: d.id, ...data, actividadId: data.claseId, tipo: 'clase' });
+            });
 
             const respuestasMap = new Map();
             entregas.forEach(e => {
                 const estudianteIdKey = (e.estudianteId || '').toString().toLowerCase();
                 if (!estudianteIdKey) return;
 
-                const actividad = actividadesMap[e.actividadId] || {};
+                const actividad = actividadesMap[`${e.tipo}:${e.actividadId}`] || {};
 
                 const usuario = usersMap[estudianteIdKey] || {};
 
-                const calificacion = (e.calificacion !== undefined && e.calificacion !== null)
-                    ? e.calificacion
-                    : (e.puntaje !== undefined && e.puntaje !== null ? e.puntaje : null);
-                const fecha = e.fechaEntrega || e.fechaRespuesta || e.fecha || null;
+                const calificacion = e.tipo === 'clase'
+                    ? (Number.isFinite(Number(e.notaFinal)) ? Math.round(Number(e.notaFinal) * 10) : null)
+                    : CharlotteCalificaciones.actividadNota(e);
+                const fecha = CharlotteCalificaciones.fecha(e) || e.fechaRespuesta || null;
 
                 const respuesta = {
                     id: e.id,
@@ -159,7 +165,7 @@
                     estudianteHorario: usuario.horario || e.horario || 'N/A'
                 };
 
-                const clave = `${e.estudianteId}_${e.actividadId}`;
+                const clave = JSON.stringify([estudianteIdKey, e.tipo, e.actividadId]);
                 const existente = respuestasMap.get(clave);
                 if (!existente) {
                     respuestasMap.set(clave, respuesta);
@@ -185,7 +191,7 @@
                 const matchPrograma = !filtroPrograma || r.actividadPrograma === filtroPrograma || r.estudiantePrograma === filtroPrograma;
                 const matchSede = !filtroSede || r.estudianteSede === filtroSede;
                 const matchHorario = !filtroHorario || r.estudianteHorario === filtroHorario;
-                const matchActividad = !filtroActividad || r.actividadId === filtroActividad;
+                const matchActividad = !filtroActividad || `${r.tipo}:${r.actividadId}` === filtroActividad;
                 const matchBusqueda = !busqueda ||
                     r.estudianteNombre.toLowerCase().includes(busqueda) ||
                     r.estudianteId.toLowerCase().includes(busqueda);
@@ -269,7 +275,7 @@
                                     <td style="padding: 1rem; text-align: center;">
                                         <div style="display: inline-flex; align-items: center; gap: 0.5rem; background: ${calificacionColor}15; color: ${calificacionColor}; padding: 0.5rem 1rem; border-radius: 20px; font-weight: bold;">
                                             <i class="fas ${notaFinal >= 70 ? 'fa-check-circle' : notaFinal >= 50 ? 'fa-exclamation-circle' : 'fa-times-circle'}"></i>
-                                            ${Math.round(notaFinal)}%
+                                            ${r.calificacionNorm === null ? 'Pendiente' : Math.round(notaFinal) + '%' + (r.requiereRevision && !r.revisadaPorDocente ? ' (provisional)' : '')}
                                         </div>
                                     </td>
                                     <td style="padding: 1rem; text-align: center; color: #64748b; font-size: 0.9rem;">
@@ -280,9 +286,9 @@
                                             <button onclick="resultadosActividades.verDetalle('${r.id}', '${r.tipo}')" style="background: #3b82f6; color: white; border: none; padding: 0.5rem 1rem; border-radius: 6px; cursor: pointer; font-size: 0.85rem; transition: all 0.2s;" onmouseover="this.style.background='#1e3a8a'" onmouseout="this.style.background='#3b82f6'">
                                                 <i class="fas fa-eye"></i> Ver
                                             </button>
-                                            <button onclick="resultadosActividades.permitirReintento('${r.id}', '${r.estudianteId}', '${r.actividadId}', '${r.tipo}')" style="background: #f59e0b; color: white; border: none; padding: 0.5rem 1rem; border-radius: 6px; cursor: pointer; font-size: 0.85rem; transition: all 0.2s;" onmouseover="this.style.background='#d97706'" onmouseout="this.style.background='#f59e0b'">
+                                            ${r.tipo === 'clase' ? '' : `<button onclick="resultadosActividades.permitirReintento('${r.id}', '${r.estudianteId}', '${r.actividadId}', '${r.tipo}')" style="background: #f59e0b; color: white; border: none; padding: 0.5rem 1rem; border-radius: 6px; cursor: pointer; font-size: 0.85rem; transition: all 0.2s;" onmouseover="this.style.background='#d97706'" onmouseout="this.style.background='#f59e0b'">
                                                 <i class="fas fa-redo"></i> Reintento
-                                            </button>
+                                            </button>`}
                                         </div>
                                     </td>
                                 </tr>`;
@@ -322,10 +328,16 @@
         try {
             await loadActividadesSelect();
 
-            const [entregasSnap, entregasIASnap, usersSnap] = await Promise.all([
-                getDocs(query(collection(db, 'entregas'), where('actividadId', '==', filtroActividad))).catch(() => []),
-                getDocs(query(collection(db, 'entregas_interactivas'), where('actividadId', '==', filtroActividad))).catch(() => []),
-                getDocs(collection(db, 'users')).catch(() => [])
+            const separador = filtroActividad.indexOf(':');
+            const tipo = filtroActividad.slice(0, separador);
+            const actividadId = filtroActividad.slice(separador + 1);
+            if (separador < 0 || !actividadId || !['actividad', 'interactiva', 'clase'].includes(tipo)) throw new Error('Selecciona una actividad válida.');
+            const coleccionEntregas = tipo === 'clase' ? 'clasesInteractivasProgreso'
+                : (tipo === 'interactiva' ? 'entregas_interactivas' : 'entregas');
+            const campoActividad = tipo === 'clase' ? 'claseId' : 'actividadId';
+            const [entregasSnap, usersSnap] = await Promise.all([
+                getDocs(query(collection(db, coleccionEntregas), where(campoActividad, '==', actividadId))),
+                getDocs(collection(db, 'users'))
             ]);
 
             const usersMap = {};
@@ -336,10 +348,16 @@
             });
 
             const respondieron = new Set();
-            entregasSnap.forEach(d => { const e = d.data(); if (e.estudianteId) respondieron.add((e.estudianteId || '').toString().toLowerCase()); });
-            entregasIASnap.forEach(d => { const e = d.data(); if (e.estudianteId) respondieron.add((e.estudianteId || '').toString().toLowerCase()); });
-
-            let sinResponder = Object.values(usersMap);
+            entregasSnap.forEach(d => {
+                const e = d.data();
+                if (e.estudianteId && (tipo !== 'clase' || e.completada === true)) respondieron.add(e.estudianteId.toString().toLowerCase());
+            });
+            const actividad = await buscarActividadPorId(actividadId, tipo);
+            if (!actividad) throw new Error('No se encontró la actividad seleccionada.');
+            let sinResponder = Object.values(usersMap).filter(u =>
+                u.role === 'student' && !['pending', 'graduado', 'retirado'].includes(u.status) &&
+                CharlotteCalificaciones.asignado({ ...actividad, tipoCalificacion: tipo === 'actividad' ? 'manual' : tipo }, u)
+            );
 
             const filtroPrograma = val('filtroProgNoRespondidosActividades');
             const filtroSede = val('filtroSedeNoRespondidosActividades');
@@ -416,7 +434,8 @@
     }
 
     async function verDetalle(entregaId, tipo) {
-        const coleccion = tipo === 'interactiva' ? 'entregas_interactivas' : 'entregas';
+        const coleccion = tipo === 'clase' ? 'clasesInteractivasProgreso'
+            : (tipo === 'interactiva' ? 'entregas_interactivas' : 'entregas');
         try {
             const docSnap = await getDoc(doc(db, coleccion, entregaId));
             if (!docSnap.exists) {
@@ -424,11 +443,15 @@
                 return;
             }
             const e = docSnap.data();
-            const actividad = await buscarActividadPorId(e.actividadId);
-            const nombreActividad = actividad ? (actividad.titulo || actividad.nombre) : `Actividad (${e.actividadId})`;
-            const nota = e.calificacion !== undefined && e.calificacion !== null ? Math.round(e.calificacion) + '%' : 'Sin calificar';
-            const estado = e.estado || (e.calificacion !== undefined && e.calificacion !== null ? 'Calificada' : 'Pendiente');
-            const fecha = e.fechaEntrega || e.fechaRespuesta;
+            const actividadId = tipo === 'clase' ? e.claseId : e.actividadId;
+            const actividad = await buscarActividadPorId(actividadId, tipo);
+            const nombreActividad = actividad ? (actividad.titulo || actividad.nombre) : `Actividad (${actividadId})`;
+            const notaValor = tipo === 'clase'
+                ? (Number.isFinite(Number(e.notaFinal)) ? Math.round(Number(e.notaFinal) * 10) : null)
+                : CharlotteCalificaciones.actividadNota(e);
+            const nota = notaValor !== null ? Math.round(notaValor) + '%' + (e.requiereRevision && !e.revisadaPorDocente ? ' (provisional)' : '') : 'Sin calificar';
+            const estado = e.requiereRevision ? 'Pendiente de revisión' : (e.estado || (notaValor !== null ? 'Calificada' : 'Pendiente'));
+            const fecha = e.fechaEntrega || e.fechaRespuesta || e.fechaCompletacion || e.fecha;
             const fechaStr = fecha ? new Date(fecha).toLocaleString('es-ES') : 'Sin fecha';
 
             alert(
@@ -447,7 +470,11 @@
     }
 
     async function permitirReintento(entregaId, estudianteId, actividadId, tipo) {
-        if (!confirm('¿Permitir reintento para este estudiante? Se eliminará la entrega actual.')) return;
+        if (tipo === 'clase') {
+            alert('Las actividades de clases interactivas se repiten desde el visor de clases.');
+            return;
+        }
+        if (!confirm('¿Permitir un nuevo intento conservando la entrega y su nota?')) return;
         const coleccion = tipo === 'interactiva' ? 'entregas_interactivas' : 'entregas';
         try {
             const ref = doc(db, coleccion, entregaId);
@@ -457,8 +484,13 @@
                 load();
                 return;
             }
-            await deleteDoc(ref);
-            alert('Reintento permitido. El estudiante ya puede volver a entregar la actividad.');
+            const entrega = snap.data();
+            if (tipo === 'interactiva') {
+                await updateDoc(ref, { reintentosExtra: (entrega.reintentosExtra || 0) + 1 });
+            } else {
+                await updateDoc(ref, { reintentoPermitido: true });
+            }
+            alert('Reintento permitido. La entrega y su nota se conservaron.');
             load();
         } catch (err) {
             console.error('Error al permitir reintento:', err);
@@ -466,16 +498,11 @@
         }
     }
 
-    async function buscarActividadPorId(actividadId) {
-        try {
-            const d1 = await getDoc(doc(db, 'activities', actividadId));
-            if (d1.exists) return d1.data();
-            const d2 = await getDoc(doc(db, 'actividades_interactivas', actividadId));
-            if (d2.exists) return d2.data();
-        } catch (e) {
-            console.warn('Error buscando actividad', e);
-        }
-        return null;
+    async function buscarActividadPorId(actividadId, tipo) {
+        const coleccion = tipo === 'clase' ? 'clasesInteractivas'
+            : (tipo === 'interactiva' ? 'actividades_interactivas' : 'activities');
+        const snap = await getDoc(doc(db, coleccion, actividadId));
+        return snap.exists ? snap.data() : null;
     }
 
     function val(id) {

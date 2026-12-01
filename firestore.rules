@@ -159,6 +159,18 @@ service cloud.firestore {
     match /entregas/{document} { allow read, write: if isAuthenticated(); }
     match /entregas_interactivas/{document} { allow read, write: if isAuthenticated(); }
     match /calificaciones_modulos/{document} { allow read, write: if isAuthenticated(); }
+    // Notas de práctica y feria que registra el docente; alimentan las calificaciones automáticas
+    match /teacher_grades/{gradeId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && roleValue(get(/databases/$(database)/documents/users/$(request.auth.uid)).data) in ['admin', 'superadmin', 'teacher', 'docente'];
+      allow delete: if isAdminUser();
+    }
+    match /ponderaciones_calificaciones/{programa} {
+      allow read: if isAuthenticated();
+      allow write: if isAdminUser();
+    }
     match /calificaciones_practicas/{document} { allow read, write: if isAuthenticated(); }
     match /admin_calificaciones_audit/{document} {
       allow read, write: if isAdminUser();

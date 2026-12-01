@@ -117,13 +117,13 @@ function displayRooms(rooms, conteos) {
 
   container.innerHTML = `<div class="vce-grid">${rooms.map(room => {
     const enSala = conteos[room.id] || 0;
-    const lleno = enSala >= (room.maxParticipants || 12);
+    const lleno = enSala >= (room.maxParticipants || 30);
     const info = window.VideoUtils.estadoSala(room, enSala);
     return `
       <article class="vce-card${info.codigo === 'vivo' ? ' vce-vivo' : ''}">
         <div class="vce-top">
           <span class="vce-estado-etiqueta" style="--estado:${info.color}"><i class="fas fa-circle"></i> ${esc(info.etiqueta)}</span>
-          <span class="vce-cuenta${lleno ? ' vce-lleno' : ''}"><i class="fas fa-users"></i> ${enSala}/${room.maxParticipants || 12}</span>
+          <span class="vce-cuenta${lleno ? ' vce-lleno' : ''}"><i class="fas fa-users"></i> ${enSala}/${room.maxParticipants || 30}</span>
         </div>
         <h4>${esc(room.name)}</h4>
         <p>${esc(room.description) || 'Sin descripción'}</p>

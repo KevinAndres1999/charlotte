@@ -85,6 +85,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         usuariosModule.init();
         console.log('✅ Módulo de usuarios inicializado');
     }
+
+    const clasesModule = window.ADMIN_CONFIG.modules['clases'];
+    if (clasesModule && typeof clasesModule.init === 'function') {
+        clasesModule.init();
+    }
     
     // Inicializar módulo de cobros
     const cobrosModule = window.ADMIN_CONFIG.modules['cobros'];

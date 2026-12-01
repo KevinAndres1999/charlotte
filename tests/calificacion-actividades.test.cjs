@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
+require('../js/calificaciones-compartidas.js');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'js', 'estudiante', 'app.js'), 'utf8');
 const start = source.indexOf('async function calificarActividadInteractiva(');
@@ -21,11 +22,15 @@ function createHarness(preguntas, respuestas = {}, options = {}) {
         sessionStorage: { getItem: () => JSON.stringify({ email: 'estudiante@example.test' }) },
         document: { getElementById: () => null },
         window: options.window || {},
+        CharlotteCalificaciones: globalThis.CharlotteCalificaciones,
         db: {},
         doc: (...args) => args,
-        setDoc: async (_ref, value) => {
+        runTransaction: async (_db, callback) => {
             if (options.failSave) throw new Error('Error de prueba');
-            saved = value;
+            return callback({
+                get: async () => ({ exists: () => !!options.previous, data: () => options.previous }),
+                set: (_ref, value) => { saved = value; }
+            });
         },
         mostrarResultadoInteractivo: (_actividad, value) => { displayed = value; },
         allActividades: [],
@@ -108,6 +113,11 @@ test('otros tipos sin respuesta tampoco reciben puntos', async () => {
 });
 
 test('tipos desconocidos y errores al guardar no producen resultados exitosos', async () => {
+    const empty = createHarness([]);
+    await empty.run();
+    assert.equal(empty.result().saved, undefined);
+    assert.equal(empty.result().alerts.length, 1);
+
     const unknown = createHarness([{ tipo: 'desconocido' }]);
     await unknown.run();
     assert.equal(unknown.result().saved, undefined);
@@ -119,4 +129,262 @@ test('tipos desconocidos y errores al guardar no producen resultados exitosos', 
     assert.equal(failed.result().saved, undefined);
     assert.equal(failed.result().displayed, undefined);
     assert.equal(failed.result().alerts.length, 1);
+});
+
+test('conserva la mejor nota y registra un nuevo intento', async () => {
+    const harness = createHarness([{ tipo: 'quiz', opciones: ['A', 'B'], respuestaCorrecta: 1 }], { 0: 0 }, {
+        previous: { puntaje: 100, aprobado: true, detalles: [], intentosRealizados: 1, fecha: '2025-01-01' }
+    });
+    await harness.run();
+    const { saved } = harness.result();
+    assert.equal(saved.puntaje, 100);
+    assert.equal(saved.intentosRealizados, 2);
+    assert.equal(saved.historialIntentos[0].puntaje, 100);
+    assert.equal(saved.historialIntentos[1].puntaje, 0);
+});
+
+test('no inventa notas para respuestas abiertas sin criterios y respeta el límite de intentos', async () => {
+    const harness = createHarness([{ tipo: 'escritura_libre', pregunta: 'Explica' }], { 0: 'Mi respuesta' });
+    await harness.run();
+    assert.equal(harness.result().saved.puntaje, null);
+    assert.equal(harness.result().saved.requiereRevision, true);
+
+    const limited = createHarness(preguntas, {}, { previous: { puntaje: 80, intentosRealizados: 3 } });
+    await limited.run();
+    assert.equal(limited.result().saved, undefined);
+    assert.equal(limited.result().alerts.length, 1);
+});
+
+function createManualHarness({ criterios = ['higiene', 'herramientas'], texto = 'Higiene', imagen = false, previous = null } = {}) {
+    const start = source.indexOf('async function submitEntrega(');
+    const end = source.indexOf('async function submitCuestionario(', start);
+    let saved;
+    const alerts = [];
+    const context = {
+        entregaEditor: { getData: () => texto },
+        sessionStorage: { getItem: () => JSON.stringify({ email: 'estudiante@example.test', programa: 'Belleza Integral' }) },
+        localStorage: { removeItem() {} },
+        document: { createElement: () => ({ innerHTML: '', textContent: texto, querySelector: () => imagen ? {} : null }) },
+        CharlotteCalificaciones: globalThis.CharlotteCalificaciones,
+        db: {}, doc: (...args) => args,
+        getDoc: async () => ({ exists: () => true, data: () => ({ titulo: 'Actividad', rubricaAutomatica: criterios }) }),
+        runTransaction: async (_db, callback) => callback({
+            get: async () => ({ exists: () => !!previous, data: () => previous }),
+            set: (_ref, value) => { saved = value; }
+        }),
+        detenerAutoguardado() {}, limpiarBorrador: async () => {}, closeModal() {},
+        window: { loadActividades() {} },
+        alert: message => alerts.push(message),
+        console: { error() {} }
+    };
+    vm.runInNewContext(source.slice(start, end), context);
+    return { run: () => context.submitEntrega('a'), result: () => ({ saved, alerts }) };
+}
+
+test('entrega manual guarda nota provisional de rúbrica y deja imágenes pendientes', async () => {
+    const texto = createManualHarness();
+    await texto.run();
+    assert.equal(texto.result().saved.nota, 50);
+    assert.equal(texto.result().saved.calificada, true);
+    assert.equal(texto.result().saved.requiereRevision, true);
+
+    const imagen = createManualHarness({ imagen: true });
+    await imagen.run();
+    assert.equal(imagen.result().saved.nota, null);
+    assert.equal(imagen.result().saved.calificada, false);
+});
+
+test('reintento manual sustituye la revisión docente y conserva la entrega anterior', async () => {
+    const previous = { entrega: 'Anterior', fechaEntrega: '2025-01-01', nota: 30, calificacionAutomatica: 80, calificada: true, revisadaPorDocente: true, reintentoPermitido: true };
+    const harness = createManualHarness({ texto: 'higiene', previous });
+    await harness.run();
+    const { saved } = harness.result();
+    assert.equal(saved.nota, 50);
+    assert.equal(saved.calificacionAutomatica, 50);
+    assert.equal(saved.revisadaPorDocente, false);
+    assert.equal(saved.historialIntentos[0].entrega, 'Anterior');
+    assert.equal(saved.historialIntentos[0].nota, 30);
+    assert.equal(saved.reintentoPermitido, false);
+});
+
+test('una nueva entrega sin evaluación automática conserva la nota histórica revisada', async () => {
+    const previous = { entrega: 'Anterior', nota: 30, calificada: true, revisadaPorDocente: true, reintentoPermitido: true };
+    const harness = createManualHarness({ imagen: true, previous });
+    await harness.run();
+    assert.equal(harness.result().saved.nota, 30);
+    assert.equal(harness.result().saved.revisadaPorDocente, true);
+    assert.equal(harness.result().saved.requiereRevision, true);
+});
+
+test('reintento interactivo reemplaza nota revisada con la nueva nota y guarda la revisión anterior', async () => {
+    const harness = createHarness([{ tipo: 'quiz', opciones: ['A', 'B'], respuestaCorrecta: 1 }], { 0: 0 }, {
+        previous: { puntaje: 100, nota: 80, revisadaPorDocente: true, comentario: 'Revisión', intentosRealizados: 1 }
+    });
+    await harness.run();
+    const { saved } = harness.result();
+    assert.equal(saved.puntaje, 0);
+    assert.equal(saved.nota, null);
+    assert.equal(saved.revisadaPorDocente, false);
+    assert.equal(saved.historialIntentos[1].revisionAnterior.nota, 80);
+    assert.equal(saved.historialIntentos[1].revisionAnterior.comentario, 'Revisión');
+});
+
+test('reintento interactivo pendiente mantiene la nota revisada anterior', async () => {
+    const harness = createHarness([{ tipo: 'escritura_libre', pregunta: 'Explica' }], { 0: 'Mi respuesta' }, {
+        previous: { puntaje: 100, nota: 45, revisadaPorDocente: true, intentosRealizados: 1 }
+    });
+    await harness.run();
+    const { saved } = harness.result();
+    assert.equal(saved.nota, 45);
+    assert.equal(saved.revisadaPorDocente, true);
+    assert.equal(saved.requiereRevision, true);
+});
+
+test('el listener de entregas manuales no borra el resultado interactivo', async () => {
+    const start = source.indexOf('async function loadActividadesContent(');
+    const end = source.indexOf('async function loadMateriales()', start);
+    const callbacks = {};
+    const element = { style: {}, innerHTML: '' };
+    const context = {
+        versionCargaActividades: 0, listenersActividades: [], allActividades: [], filteredActividades: [], currentActividadesPage: 1,
+        console: { log() {}, error() {}, warn() {} },
+        document: { getElementById: () => element, querySelector: () => element },
+        sessionStorage: { getItem: () => JSON.stringify({ email: 'a@example.test', programa: 'Belleza Integral' }) },
+        localStorage: { getItem: () => null }, window: { history: { pushState() {} } },
+        db: {}, collection: (_db, name) => name, query: ref => ref, where: () => ({}),
+        getDocs: async ref => ref === 'activities' ? { docs: [] } : {
+            forEach: fn => fn({ id: 'ai', data: () => ({ programa: 'Belleza Integral', modulo: 'modulo1' }) })
+        },
+        getReintentosDisponibles: async () => [], onSnapshot: (ref, cb) => { callbacks[ref] = cb; return () => {}; },
+        filterByUserAccess: items => items, sortActividades() {}, updateActividadesStats() {}, renderActividades() {},
+        getModuloName: () => 'Módulo', actividadStorageKey: (id, suffix) => `${id}-${suffix}`,
+        CharlotteCalificaciones: globalThis.CharlotteCalificaciones
+    };
+    vm.runInNewContext(source.slice(start, end), context);
+    await context.loadActividadesContent('modulo1');
+    const vacio = { forEach() {} };
+    callbacks.entregas_interactivas({ forEach: fn => {
+        fn({ data: () => ({ actividadId: 'ai', puntaje: 30, aprobado: false, fecha: '2025-02-01' }) });
+        fn({ data: () => ({ actividadId: 'ai', puntaje: 90, aprobado: true, fecha: '2025-01-01' }) });
+    } });
+    assert.equal(context.allActividades[0].isSubmitted, true);
+    assert.equal(context.allActividades[0].isCompleted, false);
+    callbacks.entregas(vacio);
+    assert.equal(context.allActividades[0].entrega.puntaje, 30);
+});
+
+test('el progreso local de una actividad manual no completa una interactiva con el mismo ID', async () => {
+    const start = source.indexOf('async function loadActividadesContent(');
+    const end = source.indexOf('async function loadMateriales()', start);
+    const callbacks = {};
+    const element = { style: {}, innerHTML: '' };
+    const context = {
+        versionCargaActividades: 0, listenersActividades: [], allActividades: [], filteredActividades: [], currentActividadesPage: 1,
+        console: { log() {}, error() {}, warn() {} },
+        document: { getElementById: () => element, querySelector: () => element },
+        sessionStorage: { getItem: () => JSON.stringify({ email: 'a@example.test', programa: 'Belleza Integral' }) },
+        localStorage: { getItem: key => key === 'igual-completed' ? 'true' : null },
+        window: { history: { pushState() {} } },
+        db: {}, collection: (_db, name) => name, query: ref => ref, where: () => ({}),
+        getDocs: async ref => ref === 'activities'
+            ? { docs: [{ id: 'igual', data: () => ({ programa: 'Belleza Integral', modulo: 'modulo1' }) }] }
+            : { forEach: fn => fn({ id: 'igual', data: () => ({ programa: 'Belleza Integral', modulo: 'modulo1' }) }) },
+        getReintentosDisponibles: async () => [], onSnapshot: (ref, cb) => { callbacks[ref] = cb; return () => {}; },
+        filterByUserAccess: items => items, sortActividades() {}, updateActividadesStats() {}, renderActividades() {},
+        getModuloName: () => 'Módulo', actividadStorageKey: (id, suffix) => `${id}-${suffix}`,
+        CharlotteCalificaciones: globalThis.CharlotteCalificaciones
+    };
+    vm.runInNewContext(source.slice(start, end), context);
+    await context.loadActividadesContent('modulo1');
+    callbacks.entregas({ forEach() {} });
+    callbacks.entregas_interactivas({ forEach() {} });
+    assert.equal(context.allActividades.find(item => !item.esInteractiva).isCompleted, true);
+    assert.equal(context.allActividades.find(item => item.esInteractiva).isCompleted, false);
+});
+
+test('el detalle manual muestra nota cero y su estado provisional', async () => {
+    const start = source.indexOf('async function loadActividadDetail(');
+    const end = source.indexOf('async function loadCuestionarioDetail(', start);
+    const elements = { modalTitle: {}, modalBody: {} };
+    const context = {
+        db: {}, doc: () => ({}), getDoc: async () => ({ exists: () => true, data: () => ({ titulo: 'Actividad' }) }),
+        allActividades: [{ id: 'a', entrega: { fechaEntrega: '2025-01-01', entrega: 'Texto', calificada: true, nota: 0, requiereRevision: true } }],
+        document: { getElementById: id => elements[id] }, setTimeout() {},
+        CharlotteCalificaciones: globalThis.CharlotteCalificaciones, console
+    };
+    vm.runInNewContext(source.slice(start, end), context);
+    await context.loadActividadDetail('a');
+    assert.match(elements.modalBody.innerHTML, /nota-value">0 \(provisional\)/);
+    assert.match(elements.modalBody.innerHTML, /Pendiente de revisión/);
+});
+
+test('borradores usan el UID autenticado y recuperan un respaldo local aislado por cuenta', async () => {
+    const start = source.indexOf('let autoguardadoInterval = null;');
+    const end = source.indexOf('// BLOQUE 3: SISTEMA DE NOTIFICACIONES', start);
+    const local = new Map([['borrador-a', 'borrador antiguo sin dueño']]);
+    const calls = [];
+    let remoteError = false;
+    let user = { id: 'id-legado', email: 'a@example.test' };
+    const context = {
+        entregaEditor: { getData: () => 'Texto de A' },
+        sessionStorage: { getItem: () => JSON.stringify(user) },
+        localStorage: {
+            getItem: key => local.get(key) || null,
+            setItem: (key, value) => local.set(key, value),
+            removeItem: key => local.delete(key)
+        },
+        actividadStorageKey: (id, suffix) => `${id}-${user.email}-${suffix}`,
+        auth: { currentUser: { uid: 'uid-real', email: 'a@example.test' } },
+        document: { getElementById: () => null }, window: {}, db: {},
+        doc: (_db, ...args) => args,
+        setDoc: async ref => { calls.push(ref); if (remoteError) throw new Error('red'); },
+        getDoc: async () => { if (remoteError) throw new Error('red'); return { exists: () => false }; },
+        deleteDoc: async ref => calls.push(ref),
+        alert() {}, console: { error() {}, warn() {}, log() {} }, setTimeout() {}
+    };
+    vm.runInNewContext(source.slice(start, end), context);
+    await context.guardarBorrador('a');
+    assert.equal(calls[0][1], 'uid-real');
+    assert.equal(await context.recuperarBorrador('a'), 'Texto de A');
+    remoteError = true;
+    context.entregaEditor.getData = () => 'Texto sin conexión';
+    await context.guardarBorrador('a', true);
+    assert.equal(await context.recuperarBorrador('a'), 'Texto sin conexión');
+    user = { email: 'b@example.test' };
+    context.auth.currentUser = { uid: 'uid-b', email: user.email };
+    assert.equal(await context.recuperarBorrador('a'), null);
+    assert.equal(local.get('borrador-a'), 'borrador antiguo sin dueño');
+});
+
+test('al limpiar un borrador espera que termine el autoguardado anterior', async () => {
+    const start = source.indexOf('let autoguardadoInterval = null;');
+    const end = source.indexOf('// BLOQUE 3: SISTEMA DE NOTIFICACIONES', start);
+    let finish;
+    const events = [];
+    const context = {
+        entregaEditor: { getData: () => 'Texto' },
+        sessionStorage: { getItem: () => JSON.stringify({ email: 'a@example.test' }) },
+        localStorage: { setItem() {}, removeItem() {} }, actividadStorageKey: () => 'key',
+        auth: { currentUser: { uid: 'uid', email: 'a@example.test' } },
+        document: { getElementById: () => null }, window: {}, db: {}, doc: () => ({}),
+        setDoc: async () => { events.push('inicio'); await new Promise(resolve => { finish = resolve; }); events.push('guardado'); },
+        deleteDoc: async () => events.push('eliminado'),
+        alert() {}, console: { error() {}, warn() {}, log() {} }, setTimeout() {}
+    };
+    vm.runInNewContext(source.slice(start, end), context);
+    const save = context.guardarBorrador('a', true);
+    await new Promise(resolve => setImmediate(resolve));
+    const clean = context.limpiarBorrador('a');
+    assert.deepEqual(events, ['inicio']);
+    finish();
+    await Promise.all([save, clean]);
+    assert.deepEqual(events, ['inicio', 'guardado', 'eliminado']);
+});
+
+test('app.js arranca el estudio de proyecto y la videoconferencia vigentes', () => {
+    assert.match(source, /import \{ init as initProyecto \} from '\.\/modules\/estudio-proyecto\.js';/);
+    assert.doesNotMatch(source, /modules\/proyecto-module\.js/);
+    assert.match(source, /initProyecto\(db, auth, onAuthStateChanged, reload, sendEmailVerification\);/);
+    assert.match(source, /import \{ getAuth, onAuthStateChanged, reload, sendEmailVerification \}/);
+    assert.match(source, /initVideoconferencia\(db, auth\);/);
 });

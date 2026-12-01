@@ -130,7 +130,7 @@
             var finalizada = sala.status === 'ended';
             return '<article class="vcg-tarjeta' + (estado.codigo === 'vivo' ? ' vcg-en-vivo' : '') + (finalizada ? ' vcg-finalizada' : '') + '" data-id="' + esc(sala.id) + '">' +
                 '<div class="vcg-tarjeta-arriba"><span class="vcg-estado" style="--estado:' + estado.color + '"><i class="fas fa-circle"></i> ' + esc(finalizada ? 'Finalizada' : estado.etiqueta) + '</span>' +
-                '<span class="vcg-cuenta"><i class="fas fa-users"></i> ' + enSala + '/' + (sala.maxParticipants || 50) + '</span></div>' +
+                '<span class="vcg-cuenta"><i class="fas fa-users"></i> ' + enSala + '/' + (sala.maxParticipants || 30) + '</span></div>' +
                 '<h4>' + esc(sala.name) + '</h4>' +
                 (sala.description ? '<p class="vcg-desc">' + esc(sala.description) + '</p>' : '') +
                 '<div class="vcg-etiquetas">' + detalles.map(function (d) { return '<span>' + esc(d) + '</span>'; }).join('') + '</div>' +
@@ -168,7 +168,7 @@
                 SEDES.map(function (s) { return '<label class="vcg-check"><input type="checkbox" name="sedes" value="' + esc(s) + '"' + marcados(sala.sedes, s) + '> ' + esc(s) + '</label>'; }).join('') + '</fieldset>' +
                 '<fieldset><legend>Horarios <small>(ninguno marcado = todos)</small></legend>' +
                 HORARIOS.map(function (h) { return '<label class="vcg-check"><input type="checkbox" name="horarios" value="' + esc(h) + '"' + marcados(sala.horarios, h) + '> ' + esc(h) + '</label>'; }).join('') + '</fieldset>' +
-                '<label>Capacidad máxima<input type="number" name="maxParticipants" min="2" max="30" value="' + (sala.maxParticipants || 12) + '"><small>Con más de 8 personas con cámara la calidad baja; recomendado hasta 12.</small></label>' +
+                '<label>Capacidad máxima<input type="number" name="maxParticipants" min="2" max="30" value="' + (sala.maxParticipants || 30) + '"><small>Hasta 30 personas: estudiantes conectados al docente, sin conexiones directas entre alumnos.</small></label>' +
                 '<p class="vcg-error-form" role="alert" hidden></p>' +
                 '<div class="vcg-acciones"><button type="button" class="vcg-btn" data-cancelar>Cancelar</button><button type="submit" class="vcg-btn vcg-primario">' + (editando ? 'Guardar cambios' : 'Crear sala') + '</button></div></form>';
             var v = ventana(editando ? 'Editar sala' : 'Nueva sala', cuerpo, 600);

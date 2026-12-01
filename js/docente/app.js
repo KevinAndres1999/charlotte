@@ -76,7 +76,7 @@ function toArray(value) {
 }
 
 function keyForGrade(studentId, modulo, componente) {
-    return [studentId, normalizeText(modulo), normalizeText(componente)].join('::');
+    return [studentId, normalizeText(modulo).replace(/\s+/g, ''), normalizeText(componente)].join('::');
 }
 
 function sanitizeDocKey(value) {
@@ -386,8 +386,8 @@ async function refreshData() {
 }
 
 function setupDefaultFields() {
-    if (!moduleInput.value) moduleInput.value = 'Modulo 1';
-    if (!componentInput.value) componentInput.value = 'Evaluacion';
+    if (!moduleInput.value) moduleInput.value = 'modulo1';
+    if (!componentInput.value) componentInput.value = 'practica';
 }
 
 function handleLogout() {
@@ -402,8 +402,8 @@ function goToDocentesManagement() {
 function initEvents() {
     refreshBtn.addEventListener('click', refreshData);
     scoreType.addEventListener('change', renderStudentsTable);
-    moduleInput.addEventListener('blur', renderStudentsTable);
-    componentInput.addEventListener('blur', renderStudentsTable);
+    moduleInput.addEventListener('change', renderStudentsTable);
+    componentInput.addEventListener('change', renderStudentsTable);
     logoutBtn.addEventListener('click', handleLogout);
     if (goDocentesBtn) {
         goDocentesBtn.addEventListener('click', goToDocentesManagement);

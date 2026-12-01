@@ -1,6 +1,6 @@
 // Service Worker para PWA Charlotte
-const CACHE_NAME = 'charlotte-v1.2.9';
-const STATIC_CACHE = 'charlotte-static-v1.2.9';
+const CACHE_NAME = 'charlotte-v1.3.2';
+const STATIC_CACHE = 'charlotte-static-v1.3.2';
 
 // Recursos críticos para cachear
 const CRITICAL_RESOURCES = [

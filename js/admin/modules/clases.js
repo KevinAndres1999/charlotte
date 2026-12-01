@@ -8,7 +8,9 @@ window.clasesModule = {
     
     init: function() {
         console.log('Clases module initialized');
-        this.exposeToGlobal();
+        window.generarClaseInteractivaConIA = this.generarClaseInteractivaConIA.bind(this);
+        window.mostrarPreviewSecciones = this.mostrarPreviewSecciones.bind(this);
+        window.guardarClaseInteractiva = this.guardarClaseInteractiva.bind(this);
     },
     
     // Exponer funciones al ámbito global
@@ -369,6 +371,7 @@ window.clasesModule = {
     
     // Helper para escapar HTML
     escapeHtml: function(text) {
+        text = String(text ?? '');
         const map = {
             '&': '&amp;',
             '<': '&lt;',
@@ -413,6 +416,10 @@ window.clasesModule = {
             alert('Por favor, ingresa el tema o contenido base.');
             return;
         }
+        if (!numSecciones) {
+            alert('Por favor, selecciona la cantidad de secciones.');
+            return;
+        }
         if (!numActividades) {
             alert('Por favor, selecciona la cantidad de preguntas por sección.');
             return;
@@ -429,6 +436,9 @@ window.clasesModule = {
             alert('Por favor, selecciona al menos un tipo de actividad.');
             return;
         }
+        if (this.editandoId && !confirm('Se reemplazarán las secciones cargadas en el editor. La clase guardada solo cambiará cuando pulses Guardar. ¿Continuar?')) {
+            return;
+        }
 
         // Obtener API key
         const apiKey = await this.getAdminApiKey();
@@ -438,7 +448,7 @@ window.clasesModule = {
         }
 
         // Mostrar estado de generación
-        const btn = event.target;
+        const btn = document.getElementById('btnGenerarClaseInteractiva');
         const originalText = btn.innerHTML;
         btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Generando descripción y secciones interactivas...';
         btn.disabled = true;
@@ -590,6 +600,11 @@ Responde SOLO con la descripción, sin comillas, sin explicaciones adicionales.`
             if (!Array.isArray(secciones) || secciones.length === 0) {
                 throw new Error('La IA no generó secciones válidas');
             }
+            secciones.forEach(seccion => {
+                if (typeof seccion.contenido === 'string') {
+                    seccion.contenido = this.limpiarContenidoInteractivo(seccion.contenido);
+                }
+            });
 
             // Mostrar preview de secciones
             this.mostrarPreviewSecciones(secciones, titulo, programa, modulo, sedes, horarios, temasBase);
@@ -607,6 +622,11 @@ Responde SOLO con la descripción, sin comillas, sin explicaciones adicionales.`
     mostrarPreviewSecciones: function(secciones, titulo, programa, modulo, sedes, horarios, temasBase) {
         const previewDiv = document.getElementById('seccionesPreview');
         const containerDiv = document.getElementById('seccionesContainer');
+        if (!Array.isArray(secciones) || !secciones.length || secciones.some(s =>
+            !s || !s.actividad || !Array.isArray(s.actividad.preguntas))) {
+            throw new Error('Las secciones no tienen actividades y preguntas válidas.');
+        }
+        this.seccionesActuales = secciones;
 
         // Limpiar
         containerDiv.innerHTML = '';
@@ -617,7 +637,7 @@ Responde SOLO con la descripción, sin comillas, sin explicaciones adicionales.`
         tabsDiv.innerHTML = 
             '<button type="button" class="tab-btn active" data-tab="preview" ' +
             'style="padding: 0.75rem 1.5rem; background: none; border: none; border-bottom: 3px solid #f59e0b; cursor: pointer; font-weight: 600; font-size: 1rem; color: #1f2937;">' +
-            '<i class="fas fa-eye"></i> Cómo lo verán tus estudiantes' +
+            '<i class="fas fa-eye"></i> Vista previa del contenido' +
             '</button>' +
             '<button type="button" class="tab-btn" data-tab="edit" ' +
             'style="padding: 0.75rem 1.5rem; background: none; border: none; border-bottom: 3px solid transparent; cursor: pointer; font-weight: 600; font-size: 1rem; color: #6b7280;">' +
@@ -675,7 +695,7 @@ Responde SOLO con la descripción, sin comillas, sin explicaciones adicionales.`
                 '<h3 style="margin: 0; color: #1f2937; font-size: 1.5rem;">' + this.escapeHtml(seccion.titulo) + '</h3>' +
                 '</div>' +
                 '<div style="background: #f9fafb; padding: 1.5rem; border-radius: 8px; margin-bottom: 1.5rem; line-height: 1.6; color: #374151;">' +
-                '<div style="margin: 0;">' + seccion.contenido + '</div>' +
+                '<div style="margin: 0;">' + this.limpiarContenidoInteractivo(String(seccion.contenido || '')) + '</div>' +
                 '</div>' +
                 (seccion.imagenDescripcion ? '<div style="background: #e5e7eb; padding: 2rem; border-radius: 8px; margin-bottom: 1.5rem; text-align: center; color: #6b7280;">[Imagen: ' + this.escapeHtml(seccion.imagenDescripcion) + ']</div>' : '') +
                 actividadHTML;
@@ -718,7 +738,7 @@ Responde SOLO con la descripción, sin comillas, sin explicaciones adicionales.`
                 '  </button>' +
                 '</div>' +
                 '<div id="seccion-imagen-preview-' + index + '" style="margin-bottom: 0.75rem;"></div>' +
-                '<input type="hidden" id="seccion-imagen-url-' + index + '" value="' + this.escapeHtml(seccion.imagenDescripcion) + '">' +
+                '<input type="hidden" id="seccion-imagen-url-' + index + '" value="' + this.escapeHtml(String(seccion.imagenDescripcion || '')) + '">' +
                 '<small style="color: #6b7280; display: block;">Sube una imagen JPG, PNG o WebP</small>' +
                 '</div>' +
                 '<div style="background: white; padding: 1rem; border-radius: 8px; margin-bottom: 1rem;">' +
@@ -729,6 +749,10 @@ Responde SOLO con la descripción, sin comillas, sin explicaciones adicionales.`
                 '<option value="verdadero_falso"' + selectVF + '>Verdadero/Falso</option>' +
                 '<option value="ordenar"' + selectOrdenar + '>Ordenar</option>' +
                 '<option value="crucigrama"' + selectCrucigrama + '>Crucigrama</option>' +
+                '<option value="completar"' + (seccion.actividad.tipo === 'completar' ? ' selected' : '') + '>Completar</option>' +
+                '<option value="clasificar"' + (seccion.actividad.tipo === 'clasificar' ? ' selected' : '') + '>Clasificar</option>' +
+                '<option value="sopa_letras"' + (seccion.actividad.tipo === 'sopa_letras' ? ' selected' : '') + '>Sopa de letras</option>' +
+                '<option value="escritura_libre"' + (seccion.actividad.tipo === 'escritura_libre' ? ' selected' : '') + '>Escritura libre</option>' +
                 '</select>' +
                 '</div>' +
                 '<div style="background: white; padding: 1rem; border-radius: 8px; margin-bottom: 1rem;">' +
@@ -754,12 +778,18 @@ Responde SOLO con la descripción, sin comillas, sin explicaciones adicionales.`
             'style="padding: 1rem 2rem; background: #10b981; color: white; border: none; border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 1rem; display: flex; align-items: center; gap: 0.5rem;">' +
             '<i class="fas fa-save"></i> Guardar Clase Interactiva' +
             '</button>' +
-            '<button type="button" onclick="document.getElementById(\'seccionesPreview\').style.display=\'none\';" ' +
+            '<button type="button" onclick="cancelarEdicionInteractiva()" ' +
             'style="padding: 1rem 2rem; background: #ef4444; color: white; border: none; border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 1rem; display: flex; align-items: center; gap: 0.5rem;">' +
             '<i class="fas fa-times"></i> Cancelar' +
             '</button>';
-        buttonDiv.querySelector('.guardar-clase-interactiva').addEventListener('click', () => {
-            this.guardarClaseInteractiva({ titulo, programa, modulo, sedes, horarios, temasBase });
+        buttonDiv.querySelector('.guardar-clase-interactiva').addEventListener('click', async event => {
+            const boton = event.currentTarget;
+            boton.disabled = true;
+            try {
+                await this.guardarClaseInteractiva();
+            } finally {
+                boton.disabled = false;
+            }
         });
         containerDiv.appendChild(buttonDiv);
 
@@ -787,42 +817,62 @@ Responde SOLO con la descripción, sin comillas, sin explicaciones adicionales.`
     },
 
     // Guardar clase interactiva a Firestore
-    guardarClaseInteractiva: async function(metadatosJson) {
-        const metadatos = typeof metadatosJson === 'string' ? JSON.parse(metadatosJson) : metadatosJson;
+    guardarClaseInteractiva: async function() {
+        const metadatos = {
+            titulo: document.getElementById('interactivaTitulo').value.trim(),
+            programa: document.getElementById('interactivaPrograma').value,
+            modulo: document.getElementById('interactivaModulo').value,
+            temasBase: document.getElementById('interactivaTemasBase').value.trim(),
+            sedes: Array.from(document.querySelectorAll('input[name="interactivaSedes"]:checked'), cb => cb.value),
+            horarios: Array.from(document.querySelectorAll('input[name="interactivaHorarios"]:checked'), cb => cb.value)
+        };
+        if (!metadatos.titulo || !metadatos.programa || !metadatos.modulo || !metadatos.sedes.length || !metadatos.horarios.length) {
+            alert('Completa el título, programa, módulo, sedes y horarios antes de guardar.');
+            return;
+        }
         const descripcion = document.getElementById('interactivaDescripcion').value.trim() || 'Clase interactiva';
         const seccionesContainer = document.getElementById('seccionesContainer');
         const seccionElements = seccionesContainer.querySelectorAll('[id^="seccion-contenido-"]');
 
         const secciones = [];
-        seccionElements.forEach((el, index) => {
+        for (const [index] of Array.from(seccionElements).entries()) {
             const contenido = document.getElementById('seccion-contenido-' + index).value;
             const imagenDescripcion = document.getElementById('seccion-imagen-url-' + index).value;
             const actividadTipo = document.getElementById('seccion-actividad-tipo-' + index).value;
             const actividadTitulo = document.getElementById('seccion-actividad-titulo-' + index).value;
             const preguntasJson = document.getElementById('seccion-actividad-preguntas-' + index).value;
 
-            let preguntas = [];
+            let preguntas;
             try {
                 preguntas = JSON.parse(preguntasJson);
             } catch (e) {
-                console.error('Error parseando preguntas para sección ' + index, e);
+                alert('El JSON de preguntas de la sección ' + (index + 1) + ' no es válido.');
+                return;
             }
-
-            // Generar título de sección si no existe
-            const seccionTitulo = `Lección ${index + 1}: ${actividadTitulo || 'Tema'}`;
+            if (!Array.isArray(preguntas) || !preguntas.length) {
+                alert('La sección ' + (index + 1) + ' debe tener una lista de preguntas.');
+                return;
+            }
+            const original = this.seccionesActuales[index];
             
             secciones.push({
-                numero: index + 1,
-                titulo: seccionTitulo,
-                contenido,
+                ...original,
+                numero: original.numero || index + 1,
+                titulo: original.titulo || `Lección ${index + 1}`,
+                contenido: contenido === original.contenido ? contenido : this.limpiarContenidoInteractivo(contenido),
                 imagenDescripcion,
                 actividad: {
+                    ...original.actividad,
                     tipo: actividadTipo,
                     titulo: actividadTitulo,
                     preguntas
                 }
             });
-        });
+        }
+        if (!secciones.length) {
+            alert('Genera o carga las secciones antes de guardar.');
+            return;
+        }
 
         try {
             const crucigramas = secciones.filter(seccion => seccion.actividad.tipo === 'crucigrama');
@@ -834,13 +884,19 @@ Responde SOLO con la descripción, sin comillas, sin explicaciones adicionales.`
                 }
             }
             // Generar visiblePara como producto cartesiano de sedes × horarios
-            const visiblePara = [];
+            let visiblePara = [];
             if (metadatos.sedes && metadatos.horarios) {
                 metadatos.sedes.forEach(sede => {
                     metadatos.horarios.forEach(horario => {
                         visiblePara.push(`${sede}-${horario}`);
                     });
                 });
+            }
+            const original = this.editandoOriginal;
+            const mismosValores = (a, b) => JSON.stringify([...(a || [])].sort()) === JSON.stringify([...(b || [])].sort());
+            if (this.editandoId && original && Array.isArray(original.visiblePara) &&
+                mismosValores(metadatos.sedes, original.sedes) && mismosValores(metadatos.horarios, original.horarios)) {
+                visiblePara = original.visiblePara;
             }
 
             const claseInteractiva = {
@@ -851,24 +907,13 @@ Responde SOLO con la descripción, sin comillas, sin explicaciones adicionales.`
                 sedes: Array.isArray(metadatos.sedes) ? metadatos.sedes : [],
                 horarios: Array.isArray(metadatos.horarios) ? metadatos.horarios : [],
                 visiblePara: Array.isArray(visiblePara) ? visiblePara : [],
-                secciones: secciones.map(s => ({
-                    numero: typeof s.numero === 'number' ? s.numero : 1,
-                    titulo: String(s.titulo || 'Sin título'),
-                    contenido: String(s.contenido || ''),
-                    imagenDescripcion: typeof s.imagenDescripcion === 'string' ? s.imagenDescripcion : '',
-                    actividad: {
-                        tipo: String(s.actividad?.tipo || 'multiple'),
-                        titulo: String(s.actividad?.titulo || 'Actividad'),
-                        instruccion: String(s.actividad?.instruccion || ''),
-                        preguntas: Array.isArray(s.actividad?.preguntas) ? s.actividad.preguntas : []
-                    }
-                })),
+                secciones,
                 temasBase: metadatos.temasBase || 'Tema general',
                 generadaConIA: true,
                 estado: 'publicado',
                 visible: true,
                 fechaCreacion: new Date().toISOString(),
-                creadorId: window.currentUser ? window.currentUser.uid : 'unknown'
+                creadorId: window.auth?.currentUser?.uid || 'unknown'
             };
 
             // Validar que no hay undefined o valores inválidos
@@ -896,12 +941,16 @@ Responde SOLO con la descripción, sin comillas, sin explicaciones adicionales.`
 
             // Guardar a Firestore
             if (window.db && window.addDoc && window.collection) {
-                const docRef = await window.addDoc(window.collection(window.db, 'clasesInteractivas'), claseInteractiva);
-                alert('✅ Clase interactiva guardada exitosamente con ID: ' + docRef.id);
-                
-                // Limpiar formulario
-                document.getElementById('claseInteractivaForm').reset();
-                document.getElementById('seccionesPreview').style.display = 'none';
+                if (this.editandoId) {
+                    const { estado, visible, fechaCreacion, creadorId, generadaConIA, ...cambios } = claseInteractiva;
+                    await window.updateDoc(window.doc(window.db, 'clasesInteractivas', this.editandoId), cambios);
+                    alert('Clase interactiva actualizada.');
+                } else {
+                    const docRef = await window.addDoc(window.collection(window.db, 'clasesInteractivas'), claseInteractiva);
+                    alert('Clase interactiva guardada con ID: ' + docRef.id);
+                }
+                this.cancelarEdicionInteractiva();
+                await window.loadClasesList();
             } else {
                 throw new Error('Firestore no está disponible');
             }
@@ -910,6 +959,50 @@ Responde SOLO con la descripción, sin comillas, sin explicaciones adicionales.`
             console.error('Error guardando clase interactiva:', error);
             alert('Error al guardar: ' + error.message);
         }
+    },
+
+    limpiarContenidoInteractivo: function(contenido) {
+        const plantilla = document.createElement('template');
+        plantilla.innerHTML = contenido;
+        const permitidas = new Set(['P', 'BR', 'DIV', 'SPAN', 'STRONG', 'B', 'EM', 'I', 'H3', 'H4', 'H5', 'UL', 'OL', 'LI', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TH', 'TD']);
+        const limpiar = nodo => {
+            for (const hijo of Array.from(nodo.children)) {
+                if (!permitidas.has(hijo.tagName)) {
+                    hijo.remove();
+                } else {
+                    Array.from(hijo.attributes).forEach(atributo => hijo.removeAttribute(atributo.name));
+                    limpiar(hijo);
+                }
+            }
+        };
+        limpiar(plantilla.content);
+        return plantilla.innerHTML;
+    },
+
+    cancelarEdicionInteractiva: function() {
+        this.editandoId = null;
+        this.editandoOriginal = null;
+        this.seccionesActuales = [];
+        document.getElementById('claseInteractivaForm').reset();
+        document.getElementById('seccionesPreview').style.display = 'none';
+        document.getElementById('seccionesContainer').innerHTML = '';
+    },
+
+    editarClaseInteractiva: function(id, clase) {
+        this.mostrarPreviewSecciones(clase.secciones, clase.titulo || '', clase.programa || '', clase.modulo || '', clase.sedes || [], clase.horarios || [], clase.temasBase || '');
+        this.editandoId = id;
+        this.editandoOriginal = clase;
+        document.getElementById('interactivaTitulo').value = clase.titulo || '';
+        document.getElementById('interactivaPrograma').value = clase.programa || '';
+        window.populateModuloSelect('interactivaModulo', 'interactivaPrograma');
+        document.getElementById('interactivaModulo').value = clase.modulo || '';
+        document.getElementById('interactivaTemasBase').value = clase.temasBase || '';
+        document.getElementById('interactivaDescripcion').value = clase.descripcion || '';
+        for (const nombre of ['sedes', 'horarios']) {
+            const campo = nombre === 'sedes' ? 'interactivaSedes' : 'interactivaHorarios';
+            document.querySelectorAll(`input[name="${campo}"]`).forEach(cb => { cb.checked = (clase[nombre] || []).includes(cb.value); });
+        }
+        document.getElementById('seccionesPreview').scrollIntoView({ behavior: 'smooth' });
     },
 
     // Helper para obtener API key (reutilizado de admin.html)
@@ -1066,4 +1159,7 @@ async function comprimirImagenBase64(base64String, quality = 0.7) {
 // Exportar función globalmente
 if (typeof window !== 'undefined') {
     window.subirImagenSeccion = subirImagenSeccion;
+    window.cancelarEdicionInteractiva = () => window.clasesModule.cancelarEdicionInteractiva();
 }
+
+export default window.clasesModule;

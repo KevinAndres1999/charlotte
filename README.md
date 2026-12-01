@@ -84,6 +84,18 @@ node server.js
 - ✅ Ver progreso y calificaciones
 - ✅ Interfaz responsive y moderna
 
+### Calificaciones y ponderaciones
+
+En administración, selecciona un programa en Calificaciones y usa los botones de cada módulo para configurar sus categorías y los pesos relativos de sus actividades. Las categorías suman 10 puntos; las actividades asignadas y ya disponibles sin calificar cuentan como cero. El promedio final incluye los cuatro módulos.
+
+En actividades manuales, configura una rúbrica con una frase por línea. Cada frase completa encontrada en el texto aporta el mismo peso, sin distinguir mayúsculas ni tildes; esta coincidencia literal produce una nota provisional, no una evaluación semántica. En preguntas interactivas de escritura libre se configuran criterios equivalentes por pregunta. Las entregas con imágenes o sin criterios quedan pendientes de revisión en administración. Las notas históricas individuales no se recalifican automáticamente. En los reintentos se conserva la mejor nota automática, salvo que un nuevo intento con evaluación automática sustituye una nota revisada anterior; si el nuevo intento requiere evaluación manual, se conserva la nota anterior hasta su revisión.
+
+Las notas manuales tienen prioridad. El botón **Auto** elimina la nota manual de actividades o evaluaciones de ese estudiante y vuelve a usar el cálculo automático. Al cambiar los pesos de las categorías, las notas manuales se muestran proporcionalmente respecto a su peso de origen, sin alterar los valores históricos guardados.
+
+Las configuraciones nuevas se guardan en Firestore por programa y módulo. Para notas anteriores sin peso de origen, al guardar por primera vez se usa la configuración anterior del navegador administrador, si existe; de lo contrario se usa la distribución predeterminada (1, 2, 6, 1). Comprueba esa distribución antes de modificar pesos antiguos. Publica tanto el sitio como `firestore.rules` para habilitar esta función.
+
+Las evaluaciones nuevas requieren un módulo. Las anteriores sin módulo deben asignarse desde Gestión de Evaluaciones; hasta entonces no se incluyen en el cálculo.
+
 ## 🔧 Configuración
 
 1. **Firebase Setup**:

@@ -535,6 +535,7 @@ function filterByUserAccess(items, reintentosDisponibles = []) {
 
     return filtered;
 }
+window.filtrarClasesPorAcceso = filterByUserAccess;
 
 async function loadDashboardStats() {
     const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
@@ -565,21 +566,8 @@ async function loadDashboardStats() {
         // Obtener completados desde localStorage (usando el sistema existente)
         function isCompleted(type, id) {
             const suffix = type === 'video' ? 'watched' : 'completed';
-            if (localStorage.getItem(`${type}-${id}-${suffix}`) === 'true') return true;
-            
-            if (type === 'actividad') {
-                const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
-                if (currentUser?.email) {
-                    const claveIA = `actividad-interactiva-resultado-${id}-${currentUser.email}`;
-                    const resultadoIA = localStorage.getItem(claveIA);
-                    if (resultadoIA) {
-                        try {
-                            return JSON.parse(resultadoIA).aprobado === true;
-                        } catch(e) {}
-                    }
-                }
-            }
-            return false;
+            const key = type === 'actividad' ? actividadStorageKey(id, suffix) : `${type}-${id}-${suffix}`;
+            return localStorage.getItem(key) === 'true';
         }
 
         // Función helper para filtrar items por sede, horario y visibilidad
@@ -709,6 +697,7 @@ async function loadDashboardStats() {
         let completedCuestionarioIds = new Set();
         let completedEvaluacionIds = new Set();
         let completedActividadIds = new Set();
+        let completedActividadIAIds = new Set();
         try {
             const [cuestionariosSnapshot, evaluacionesSnapshot, entregasSnapshot, entregasIASnapshot] = await Promise.all([
                 getDocs(query(collection(db, 'respuestasCuestionarios'), where('estudianteId', '==', currentUser.email))),
@@ -734,7 +723,7 @@ async function loadDashboardStats() {
 
             entregasIASnapshot.forEach(doc => {
                 const data = doc.data();
-                if (data.actividadId) completedActividadIds.add(data.actividadId);
+                if (data.actividadId) completedActividadIAIds.add(data.actividadId);
             });
         } catch (error) {
             console.warn('Error loading completion data from Firestore:', error);
@@ -789,14 +778,16 @@ async function loadDashboardStats() {
                       document.getElementById('progressVideosFill'));
 
         // Procesar actividades (manual + interactivas IA)
-        const todasActividades = [...actividadesData, ...(actividadesIAData || [])];
+        const todasActividades = [...actividadesData.map(item => ({ ...item, esInteractiva: false })),
+            ...(actividadesIAData || []).map(item => ({ ...item, esInteractiva: true }))];
         let filteredActividadesCount = 0;
         let completedActividadesCount = 0;
         console.log(`📝 Total actividades en BD para ${currentUser.programa}:`, todasActividades.length, '(manual:', actividadesData.length, '+ IA:', (actividadesIAData || []).length, ')');
         todasActividades.forEach(item => {
             if (shouldIncludeItem(item, 'actividad')) {
                 filteredActividadesCount++;
-                if (isCompleted('actividad', item.id) || completedActividadIds.has(item.id)) {
+                if (item.esInteractiva ? completedActividadIAIds.has(item.id) :
+                    (isCompleted('actividad', item.id) || completedActividadIds.has(item.id))) {
                     completedActividadesCount++;
                 }
             } else {
@@ -2305,6 +2296,9 @@ async function loadActividades(selectedModulo = null) {
     try {
         // Si no hay módulo seleccionado, mostrar selector de módulos
         if (!selectedModulo) {
+            versionCargaActividades++;
+            listenersActividades.forEach(unsubscribe => unsubscribe());
+            listenersActividades = [];
             showModulosSelectorActividades();
             return;
         }
@@ -2324,6 +2318,10 @@ async function loadActividades(selectedModulo = null) {
 window.loadActividades = loadActividades;
 
 async function loadActividadesContent(selectedModulo) {
+    const version = ++versionCargaActividades;
+    listenersActividades.forEach(unsubscribe => unsubscribe());
+    listenersActividades = [];
+    currentActividadesPage = 1;
     console.log(`loadActividadesContent called with selectedModulo: ${selectedModulo}`);
     const container = document.getElementById('actividadesContainer');
     if (!container) return;
@@ -2337,22 +2335,19 @@ async function loadActividadesContent(selectedModulo) {
         console.log(`Usuario programa: ${currentUser.programa}`);
 
         // Cargar actividades manuales desde 'activities'
-        const actividadesData = await window.queryOptimized('activities', [
-            where('programa', '==', currentUser.programa)
-        ]);
+        const actividadesSnap = await getDocs(query(collection(db, 'activities'), where('programa', '==', currentUser.programa)));
+        const actividadesData = actividadesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
 
         // Cargar actividades interactivas IA desde 'actividades_interactivas'
-        let actividadesInteractivasData = [];
-        try {
-            const iaSnap = await getDocs(query(collection(db, 'actividades_interactivas'), where('programa', '==', currentUser.programa)));
-            iaSnap.forEach(d => actividadesInteractivasData.push({ ...d.data(), id: d.id, esInteractiva: true }));
-        } catch(e) {
-            console.warn('No se pudieron cargar actividades interactivas:', e);
-        }
+        const actividadesInteractivasData = [];
+        const iaSnap = await getDocs(query(collection(db, 'actividades_interactivas'), where('programa', '==', currentUser.programa)));
+        iaSnap.forEach(d => actividadesInteractivasData.push({ ...d.data(), id: d.id, esInteractiva: true }));
+        if (version !== versionCargaActividades) return;
 
         // Filtrar actividades manuales por módulo en cliente
         const actividadesFiltradas = [];
         actividadesData.forEach(actividad => {
+            if (actividad.visible === false || actividad.activa === false) return;
             console.log(`Actividad: ${actividad.titulo}, programa: ${actividad.programa}, modulo: ${actividad.modulo}`);
             // Si no tiene módulo asignado, mostrar en módulo 3 por defecto
             let actividadModulo = actividad.modulo;
@@ -2373,6 +2368,7 @@ async function loadActividadesContent(selectedModulo) {
 
         // Filtrar actividades interactivas IA por módulo
         actividadesInteractivasData.forEach(actividad => {
+            if (actividad.visible === false || actividad.activa === false) return;
             let actividadModulo = actividad.modulo;
             if (typeof actividadModulo === 'number') {
                 actividadModulo = `modulo${actividadModulo}`;
@@ -2391,8 +2387,8 @@ async function loadActividadesContent(selectedModulo) {
 
         allActividades = [];
         actividadesFiltradas.forEach(actividad => {
-            actividad.isCompleted = localStorage.getItem(`actividad-${actividad.id}-completed`) === 'true';
-            if (!actividad.isCompleted) {
+            actividad.isCompleted = !actividad.esInteractiva && localStorage.getItem(actividadStorageKey(actividad.id, 'completed')) === 'true';
+            if (actividad.esInteractiva && !actividad.isCompleted) {
                 const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
                 if (currentUser?.email) {
                     const claveIA = `actividad-interactiva-resultado-${actividad.id}-${currentUser.email}`;
@@ -2404,8 +2400,8 @@ async function loadActividadesContent(selectedModulo) {
                     }
                 }
             }
-            actividad.lastCompleted = localStorage.getItem(`actividad-${actividad.id}-lastCompleted`);
-            actividad.progress = parseInt(localStorage.getItem(`actividad-${actividad.id}-progress`) || '0');
+            actividad.lastCompleted = actividad.esInteractiva ? null : localStorage.getItem(actividadStorageKey(actividad.id, 'lastCompleted'));
+            actividad.progress = actividad.esInteractiva ? 0 : parseInt(localStorage.getItem(actividadStorageKey(actividad.id, 'progress')) || '0');
             allActividades.push(actividad);
         });
 
@@ -2413,15 +2409,21 @@ async function loadActividadesContent(selectedModulo) {
         if (currentUser) {
             // Obtener reintentos disponibles para este estudiante
             const reintentosDisponibles = await getReintentosDisponibles(currentUser.email);
+            if (version !== versionCargaActividades) return;
             
             const entregasQuery = query(collection(db, 'entregas'), where('estudianteId', '==', currentUser.email));
-            onSnapshot(entregasQuery, (snapshot) => {
+            listenersActividades.push(onSnapshot(entregasQuery, (snapshot) => {
+                if (version !== versionCargaActividades) return;
                 const entregasMap = {};
                 snapshot.forEach(doc => {
                     const data = doc.data();
-                    entregasMap[data.actividadId] = data;
+                    const anterior = entregasMap[data.actividadId];
+                    if (!anterior || CharlotteCalificaciones.fecha(data) >= CharlotteCalificaciones.fecha(anterior)) {
+                        entregasMap[data.actividadId] = data;
+                    }
                 });
                 allActividades.forEach(actividad => {
+                    if (actividad.esInteractiva) return;
                     const entrega = entregasMap[actividad.id];
                     if (entrega) {
                         actividad.isSubmitted = true;
@@ -2429,19 +2431,7 @@ async function loadActividadesContent(selectedModulo) {
                         actividad.entrega = entrega;
                     } else {
                         actividad.isSubmitted = false;
-                        actividad.isCompleted = localStorage.getItem(`actividad-${actividad.id}-completed`) === 'true';
-                        if (!actividad.isCompleted) {
-                            const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
-                            if (currentUser?.email) {
-                                const claveIA = `actividad-interactiva-resultado-${actividad.id}-${currentUser.email}`;
-                                const resultadoIA = localStorage.getItem(claveIA);
-                                if (resultadoIA) {
-                                    try {
-                                        actividad.isCompleted = JSON.parse(resultadoIA).aprobado === true;
-                                    } catch(e) {}
-                                }
-                            }
-                        }
+                        actividad.isCompleted = localStorage.getItem(actividadStorageKey(actividad.id, 'completed')) === 'true';
                         actividad.entrega = null;
                     }
                 });
@@ -2467,25 +2457,31 @@ async function loadActividadesContent(selectedModulo) {
                 renderActividades();
             }, (error) => {
                 console.error('Error listening entregas:', error);
-            });
+                container.innerHTML = '<div class="empty-state">No se pudieron cargar tus entregas. Intenta nuevamente.</div>';
+            }));
 
             const entregasIAQuery = query(collection(db, 'entregas_interactivas'), where('estudianteId', '==', currentUser.email));
-            onSnapshot(entregasIAQuery, (snapshot) => {
+            listenersActividades.push(onSnapshot(entregasIAQuery, (snapshot) => {
+                if (version !== versionCargaActividades) return;
                 const entregasIAMap = {};
                 snapshot.forEach(doc => {
                     const data = doc.data();
-                    entregasIAMap[data.actividadId] = data;
+                    const anterior = entregasIAMap[data.actividadId];
+                    if (!anterior || CharlotteCalificaciones.fecha(data) >= CharlotteCalificaciones.fecha(anterior)) {
+                        entregasIAMap[data.actividadId] = data;
+                    }
                 });
                 allActividades.forEach(actividad => {
                     if (actividad.esInteractiva) {
                         const entregaIA = entregasIAMap[actividad.id];
                         if (entregaIA) {
                             actividad.isSubmitted = true;
-                            actividad.isCompleted = true;
+                            const nota = CharlotteCalificaciones.actividadNota(entregaIA);
+                            actividad.isCompleted = nota !== null && nota >= (actividad.puntuacionMinima ?? 70);
                             actividad.entrega = entregaIA;
                         } else {
                             actividad.isSubmitted = false;
-                            actividad.isCompleted = localStorage.getItem(`actividad-${actividad.id}-completed`) === 'true';
+                            actividad.isCompleted = false;
                             if (!actividad.isCompleted) {
                                 const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
                                 if (currentUser?.email) {
@@ -2517,7 +2513,8 @@ async function loadActividadesContent(selectedModulo) {
                 renderActividades();
             }, (error) => {
                 console.error('Error listening entregas_interactivas:', error);
-            });
+                container.innerHTML = '<div class="empty-state">No se pudieron cargar tus resultados interactivos. Intenta nuevamente.</div>';
+            }));
         }
 
     } catch (error) {
@@ -2985,10 +2982,11 @@ async function loadClasesByModulo(selectedModulo) {
         sortClases();
         updateClasesStats();
         renderClases();
-
-        // Cargar también clases interactivas para este módulo
-        if (typeof loadClasesInteractivas === 'function') {
-            await loadClasesInteractivas(selectedModulo);
+        if (typeof window.loadClasesInteractivasPorModulo === 'function') {
+            window.loadClasesInteractivasPorModulo(selectedModulo);
+        } else {
+            document.getElementById('clasesInteractivasModuloContainer').textContent =
+                'No se pudieron cargar las clases interactivas. Recarga la página.';
         }
 
     } catch (error) {
@@ -3495,6 +3493,8 @@ function toggleVideoWatched(videoId) {
 
 // =================== ACTIVIDADES ===================
 // Variables globales para las actividades
+let versionCargaActividades = 0;
+let listenersActividades = [];
 let allActividades = [];
 let filteredActividades = [];
 let filteredCuestionarios = [];
@@ -3505,6 +3505,11 @@ let itemsPerActividadesPage = 12;
 let currentActividadesFilter = 'all';
 let currentActividadesSort = 'fecha-desc';
 
+function actividadStorageKey(id, suffix) {
+    const user = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
+    return `actividad-${id}-${encodeURIComponent(user?.email || '')}-${suffix}`;
+}
+
 // =================== CUESTIONARIOS ===================
 // Variables globales para los cuestionarios
 let currentCuestionariosViewMode = 'grid';
@@ -3514,47 +3519,21 @@ let currentCuestionariosSort = 'fecha-desc';
 
 // Variable global para el editor de entregas
 let entregaEditor;
-async function loadContentFromChunks(claseId) {
-    try {
-        // Obtener todos los chunks para esta clase
-        const chunksQuery = query(collection(db, 'class_chunks'), where('claseId', '==', claseId));
-        const chunksSnapshot = await getDocs(chunksQuery);
-
-        if (chunksSnapshot.empty) {
-            return null;
-        }
-
-        const chunks = [];
-        chunksSnapshot.forEach(doc => {
-            const data = doc.data();
-            if (data && data.content) {  // Validar que el chunk tenga contenido
-                chunks.push({
-                    content: data.content,
-                    chunkIndex: data.chunkIndex || 0
-                });
-            }
-        });
-
-        if (chunks.length === 0) {
-            return null;  // No hay chunks válidos
-        }
-
-        // Ordenar los chunks por chunkIndex
-        chunks.sort((a, b) => a.chunkIndex - b.chunkIndex);
-
-        // Unir todos los chunks
-        const fullContent = chunks.map(chunk => chunk.content).join('');
-
-        // Validar que el contenido final no esté vacío
-        if (!fullContent || fullContent.trim().length === 0) {
-            return null;
-        }
-
-        return fullContent;
-    } catch (error) {
-        console.error('Error loading content from chunks:', error);
-        return null;
+async function loadContentFromChunks(claseId, chunkVersion) {
+    const chunksQuery = query(collection(db, 'class_chunks'), where('claseId', '==', claseId));
+    const chunksSnapshot = await getDocs(chunksQuery);
+    const chunks = [];
+    chunksSnapshot.forEach(snapshot => {
+        const data = snapshot.data();
+        if ((data.chunkVersion || null) === (chunkVersion || null)) chunks.push(data);
+    });
+    chunks.sort((a, b) => a.chunkIndex - b.chunkIndex);
+    if (!chunks.length || chunks.some((chunk, index) =>
+        chunk.chunkIndex !== index || chunk.totalChunks !== chunks.length || typeof chunk.content !== 'string'
+    )) {
+        throw new Error('Los fragmentos de la clase están incompletos o duplicados.');
     }
+    return chunks.map(chunk => chunk.content).join('');
 }
 function updateActividadesStats() {
     const total = filteredActividades.length;
@@ -3593,7 +3572,7 @@ function renderActividades() {
         const tiempoText = actividad.tiempoEstimado ? `${actividad.tiempoEstimado} min` : 'Sin especificar';
         const esInteractiva = !!actividad.esInteractiva;
         const tieneCalificacion = actividad.entrega && (actividad.entrega.calificada || actividad.entrega.puntaje !== undefined);
-        const puntaje = actividad.entrega && actividad.entrega.puntaje !== undefined ? actividad.entrega.puntaje : null;
+        const puntaje = actividad.entrega ? CharlotteCalificaciones.actividadNota(actividad.entrega) : null;
 
         return `
             <div class="clase-card ${currentActividadesViewMode === 'list' ? 'list-view' : ''} ${actividad.isCompleted ? 'completed' : actividad.isSubmitted ? 'submitted' : ''} ${isNew ? 'new' : ''} ${esInteractiva ? 'interactiva' : ''}" data-id="${actividad.id}">
@@ -3617,15 +3596,16 @@ function renderActividades() {
                     ${actividad.materiales ? `<div class="clase-materiales"><strong>Materiales:</strong> ${actividad.materiales}</div>` : ''}
                     ${actividad.archivoUrl ? `<div class="clase-archivo"><i class="fas fa-link"></i> <a href="${actividad.archivoUrl}" target="_blank">Recursos adicionales</a></div>` : ''}
                     <div class="clase-actions">
-                        <button class="btn-primary-clase ${esInteractiva ? 'btn-interactiva' : ''}" onclick="openModal('actividad', '${actividad.id}', ${esInteractiva})" ${actividad.isSubmitted && !actividad.isCompleted && !esInteractiva ? 'disabled' : ''}>
-                            <i class="fas ${esInteractiva ? 'fa-play-circle' : 'fa-upload'}"></i> ${actividad.isCompleted ? (esInteractiva ? 'Ver Resultado' : 'Revisar Entrega') : actividad.isSubmitted ? (esInteractiva ? 'Intentar de Nuevo' : 'Pendiente de calificación') : (esInteractiva ? 'Iniciar Actividad' : 'Entregar Actividad')}
+                        <button class="btn-primary-clase ${esInteractiva ? 'btn-interactiva' : ''}" onclick="openModal('actividad', '${actividad.id}', ${esInteractiva})">
+                            <i class="fas ${esInteractiva ? 'fa-play-circle' : 'fa-upload'}"></i> ${actividad.entrega?.reintentoPermitido ? 'Realizar reintento' : actividad.isCompleted ? (esInteractiva ? 'Ver Resultado' : 'Revisar Entrega') : actividad.isSubmitted ? (esInteractiva ? 'Ver Resultado' : 'Ver Entrega') : (esInteractiva ? 'Iniciar Actividad' : 'Entregar Actividad')}
                         </button>
                         ${!esInteractiva ? `<button class="btn-secondary-clase" onclick="toggleActividadCompleted('${actividad.id}')" ${actividad.isSubmitted ? 'disabled' : ''}><i class="fas fa-check"></i> ${actividad.isCompleted ? 'Marcar pendiente' : 'Marcar completada'}</button>` : ''}
                     </div>
                     ${tieneCalificacion ? `
                     <div class="clase-calificacion">
                         <div class="calificacion-badge">
-                            <i class="fas fa-star"></i> ${esInteractiva && puntaje !== null ? `Puntaje: ${puntaje}%` : `Calificación: ${actividad.entrega.nota || 'Pendiente'}`}
+                            <i class="fas fa-star"></i> ${puntaje !== null ? `Calificación: ${puntaje}/100` : 'Pendiente'}
+                            ${actividad.entrega.requiereRevision && !actividad.entrega.revisadaPorDocente && puntaje !== null ? '<br><small>Nota provisional, pendiente de revisión docente</small>' : ''}
                             ${actividad.entrega.comentario ? `<br><small>Comentario: ${actividad.entrega.comentario}</small>` : ''}
                         </div>
                     </div>
@@ -3783,16 +3763,16 @@ function sortActividades() {
 }
 
 function toggleActividadCompleted(actividadId) {
-    const actividad = allActividades.find(a => a.id === actividadId);
+    const actividad = allActividades.find(a => a.id === actividadId && !a.esInteractiva);
     if (!actividad || actividad.isSubmitted) return;
 
     actividad.isCompleted = !actividad.isCompleted;
     actividad.progress = actividad.isCompleted ? 100 : Math.max(actividad.progress, 50);
 
     // Guardar en localStorage
-    localStorage.setItem(`actividad-${actividadId}-completed`, actividad.isCompleted);
-    localStorage.setItem(`actividad-${actividadId}-progress`, actividad.progress);
-    localStorage.setItem(`actividad-${actividadId}-lastCompleted`, new Date().toISOString());
+    localStorage.setItem(actividadStorageKey(actividadId, 'completed'), actividad.isCompleted);
+    localStorage.setItem(actividadStorageKey(actividadId, 'progress'), actividad.progress);
+    localStorage.setItem(actividadStorageKey(actividadId, 'lastCompleted'), new Date().toISOString());
 
     updateActividadesStats();
     renderActividades();
@@ -3905,8 +3885,6 @@ async function loadEvaluaciones() {
                 updateEvaluacionesStats();
                 renderEvaluaciones();
                 
-                // Actualizar las notas de evaluaciones en la sección de calificaciones por módulo
-                actualizarNotasEvaluacionesPorModulo();
             }, (error) => {
                 console.error('Error listening respuestas evaluaciones:', error);
             });
@@ -4071,18 +4049,6 @@ async function loadClaseDetail(id) {
             // Guardar datos completos de la clase para uso de share/print/download
             currentClaseData = { id, ...clase };
 
-            // Marcar como leída automáticamente al abrir
-            localStorage.setItem(`clase-${id}-read`, 'true');
-            localStorage.setItem(`clase-${id}-lastRead`, new Date().toISOString());
-
-            // Actualizar progreso si no estaba completada
-            const wasCompleted = localStorage.getItem(`clase-${id}-completed`) === 'true';
-            if (!wasCompleted) {
-                const currentProgress = parseInt(localStorage.getItem(`clase-${id}-progress`) || '0');
-                const newProgress = Math.min(currentProgress + 25, 90); // Incrementar progreso al leer
-                localStorage.setItem(`clase-${id}-progress`, newProgress);
-            }
-
             // Cargar datos en la interfaz de clase-viewer
             document.getElementById('clase-viewer-title').textContent = clase.titulo;
             document.getElementById('clase-viewer-programa').textContent = clase.programa;
@@ -4095,24 +4061,7 @@ async function loadClaseDetail(id) {
             // Cargar contenido (desde chunks si es necesario)
             let content = clase.contenido;
             if (clase.hasChunks) {
-                content = await loadContentFromChunks(id);
-
-                // Si no se pudo cargar desde chunks, intentar autoreparar
-                if (!content || content.trim().length === 0) {
-                    console.warn('Contenido no cargado desde chunks, intentando autoreparar clase:', id);
-                    try {
-                        // Marcar la clase como no having chunks
-                        await updateDoc(doc(db, 'classes', id), {
-                            hasChunks: false,
-                            totalChunks: 0,
-                            contenido: 'Contenido restaurado automáticamente desde chunks.'
-                        });
-                        content = 'Contenido restaurado automáticamente desde chunks.';
-                    } catch (repairError) {
-                        console.error('Error autoreparando clase:', repairError);
-                        content = 'Error al cargar el contenido. Por favor contacta al administrador.';
-                    }
-                }
+                content = await loadContentFromChunks(id, clase.chunkVersion);
             }
 
             // Si aún no hay contenido, mostrar mensaje de error con opción de recarga
@@ -4133,6 +4082,15 @@ async function loadClaseDetail(id) {
 
             // Actualizar contenido
             document.getElementById('clase-viewer-content').innerHTML = content;
+
+            localStorage.setItem(`clase-${id}-read`, 'true');
+            localStorage.setItem(`clase-${id}-lastRead`, new Date().toISOString());
+            const wasCompleted = localStorage.getItem(`clase-${id}-completed`) === 'true';
+            if (!wasCompleted) {
+                const currentProgress = parseInt(localStorage.getItem(`clase-${id}-progress`) || '0');
+                const newProgress = Math.min(currentProgress + 25, 90);
+                localStorage.setItem(`clase-${id}-progress`, newProgress);
+            }
 
             // Manejar imágenes rotas en el contenido
             setTimeout(() => {
@@ -4444,10 +4402,11 @@ async function downloadClaseFromViewer() {
     let content = clase.contenido;
     if (clase.hasChunks) {
         try {
-            content = await loadContentFromChunks(currentClaseId);
+            content = await loadContentFromChunks(currentClaseId, clase.chunkVersion);
         } catch (error) {
             console.error('Error cargando contenido desde chunks:', error);
-            content = clase.contenido || 'Error al cargar el contenido desde chunks.';
+            showToast('No se pudo cargar el contenido para descargar. Intenta nuevamente.', 'error');
+            return;
         }
     }
     
@@ -4527,7 +4486,7 @@ let actividadInteractivaActual = null;
 let respuestasInteractivas = {}; // { preguntaIdx: respuestaDelEstudiante }
 let crucigramasInteractivas = {};
 
-async function loadActividadInteractivaDetail(id) {
+async function loadActividadInteractivaDetail(id, reintentar = false) {
     try {
         const docRef = doc(db, 'actividades_interactivas', id);
         const docSnap = await getDoc(docRef);
@@ -4545,10 +4504,12 @@ async function loadActividadInteractivaDetail(id) {
 
         // Verificar si ya tiene resultado guardado
         const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
-        const clave = `actividad-interactiva-resultado-${id}-${currentUser?.email}`;
-        const resultadoGuardado = localStorage.getItem(clave);
-        if (resultadoGuardado) {
-            const resultado = JSON.parse(resultadoGuardado);
+        if (!currentUser?.email) throw new Error('No se pudo identificar al estudiante.');
+        const resultadoSnap = await getDoc(doc(db, 'entregas_interactivas', `${id}-${currentUser.email}`));
+        const resultado = resultadoSnap.exists() ? resultadoSnap.data() : null;
+        const intentos = resultado ? (resultado.intentosRealizados || 1) : 0;
+        const maximos = (actividad.intentosMaximos || 3) + (resultado?.reintentosExtra || 0);
+        if (resultado && (!reintentar || intentos >= maximos)) {
             mostrarResultadoInteractivo(actividad, resultado);
             return;
         }
@@ -5088,24 +5049,32 @@ function actualizarEscrituraLibre(pregIdx, textareaEl) {
 
 async function calificarActividadInteractiva(actividadId) {
     const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
-    if (!currentUser) return;
-    const actividad = actividadInteractivaActual;
-    if (!actividad) return;
-
-    const preguntas = actividad.preguntas || [];
-    if (preguntas.some((pregunta, indice) => pregunta.tipo === 'crucigrama' && !crucigramasInteractivas[indice])) {
-        alert('No se puede enviar la actividad porque hay un crucigrama que necesita revisión del docente.');
+    if (!currentUser || !currentUser.email) {
+        alert('No se pudo identificar al estudiante. Inicia sesión nuevamente.');
         return;
     }
+    const actividad = actividadInteractivaActual;
+    if (!actividad) {
+        alert('No se pudo cargar la actividad para calificarla.');
+        return;
+    }
+
+    const preguntas = actividad.preguntas;
     const tiposCalificables = new Set(['quiz', 'verdadero_falso', 'ordenar', 'completar', 'relacionar', 'crucigrama', 'clasificar', 'sopa_letras', 'escritura_libre', 'open']);
-    if (preguntas.some(pregunta => !tiposCalificables.has(pregunta.tipo))) {
+    if (!Array.isArray(preguntas) || !preguntas.length || preguntas.some(pregunta => !pregunta || !tiposCalificables.has(pregunta.tipo))) {
         console.error('La actividad contiene un tipo de pregunta que no se puede calificar.');
         alert('No se puede calificar la actividad porque contiene una pregunta que necesita revisión del docente.');
+        return;
+    }
+    if (preguntas.some((pregunta, indice) => pregunta.tipo === 'crucigrama' && !crucigramasInteractivas[indice])) {
+        alert('No se puede enviar la actividad porque hay un crucigrama que necesita revisión del docente.');
         return;
     }
     let totalPuntos = 0;
     let obtenidos = 0;
     const detalles = [];
+    let requiereRevision = false;
+    let evaluacionPendiente = false;
 
     for (let i = 0; i < preguntas.length; i++) {
         const p = preguntas[i];
@@ -5186,6 +5155,7 @@ async function calificarActividadInteractiva(actividadId) {
                 const state = window[`_sopaState_${i}`];
                 const encontradas = state?.encontradas?.size || 0;
                 const totalPal = state?.palabras?.length || 1;
+                if (!encontradas) { feedbackTexto = 'Sin respuesta'; break; }
                 correcto = encontradas === totalPal;
                 puntosPreg = correcto ? 1 : 0;
                 feedbackTexto = correcto ? '¡Encontraste todas!' : `Palabras encontradas: ${encontradas}/${totalPal}`;
@@ -5193,10 +5163,19 @@ async function calificarActividadInteractiva(actividadId) {
             }
 
             case 'escritura_libre': {
-                // Evaluar con IA
-                puntosPreg = await evaluarEscrituraLibreConIA(p, resp || '', i);
+                if (!resp || !resp.trim()) { feedbackTexto = 'Sin respuesta'; break; }
+                const evaluacion = CharlotteCalificaciones.calificarRubrica(resp, p.criteriosCalificacion);
+                if (!evaluacion) {
+                    requiereRevision = true;
+                    evaluacionPendiente = true;
+                    puntosPreg = null;
+                    feedbackTexto = 'Pendiente de revisión docente';
+                    break;
+                }
+                puntosPreg = evaluacion.nota / 100;
+                requiereRevision = true;
                 correcto = puntosPreg >= 0.7;
-                feedbackTexto = `Evaluación IA: ${Math.round(puntosPreg * 100)}%`;
+                feedbackTexto = `Rúbrica: ${evaluacion.nota}%`;
                 break;
             }
 
@@ -5206,9 +5185,10 @@ async function calificarActividadInteractiva(actividadId) {
                     puntosPreg = 0;
                     feedbackTexto = 'Sin respuesta';
                 } else {
-                    correcto = true;
-                    puntosPreg = 1;
-                    feedbackTexto = '¡Correcto!';
+                    requiereRevision = true;
+                    evaluacionPendiente = true;
+                    puntosPreg = null;
+                    feedbackTexto = 'Pendiente de revisión docente';
                 }
                 break;
             }
@@ -5217,7 +5197,7 @@ async function calificarActividadInteractiva(actividadId) {
         totalPuntos += 1; // Cada pregunta vale 1 punto base
         obtenidos += typeof puntosPreg === 'number' ? Math.min(puntosPreg, 1) : (correcto ? 1 : 0);
 
-        detalles.push({ correcto, puntos: puntosPreg, feedback: feedbackTexto, explicacion: p.explicacion || '' });
+        detalles.push({ correcto, puntos: puntosPreg, feedback: feedbackTexto, explicacion: p.explicacion || '', respuesta: resp === undefined ? '' : JSON.stringify(resp) });
 
         // Mostrar feedback visual en la pregunta
         const feedbackEl = document.getElementById(`feedback-${i}`);
@@ -5232,49 +5212,70 @@ async function calificarActividadInteractiva(actividadId) {
         }
     }
 
-    const puntaje = totalPuntos > 0 ? Math.round((obtenidos / totalPuntos) * 100) : 0;
-    const aprobado = puntaje >= (actividad.puntuacionMinima || 70);
-
+    const puntaje = evaluacionPendiente ? null : (totalPuntos > 0 ? Math.round((obtenidos / totalPuntos) * 100) : 0);
+    const fecha = new Date().toISOString();
+    let resultado;
     try {
-        await setDoc(doc(db, 'entregas_interactivas', `${actividadId}-${currentUser.email}`), {
-            actividadId,
-            estudianteId: currentUser.email,
-            nombre: currentUser.name || '',
-            programa: currentUser.programa || '',
-            puntaje,
-            aprobado,
-            fecha: new Date().toISOString(),
-            detalles
+        const ref = doc(db, 'entregas_interactivas', `${actividadId}-${currentUser.email}`);
+        resultado = await runTransaction(db, async transaction => {
+            const snap = await transaction.get(ref);
+            const anterior = snap.exists() ? snap.data() : null;
+            const intentosRealizados = anterior ? (anterior.intentosRealizados || 1) : 0;
+            const maximos = (actividad.intentosMaximos || 3) + (anterior?.reintentosExtra || 0);
+            if (intentosRealizados >= maximos) throw new Error('No quedan intentos disponibles.');
+            const mejorAnterior = anterior?.puntaje ?? (anterior && !anterior.revisadaPorDocente ? CharlotteCalificaciones.actividadNota(anterior) : null);
+            const reemplazaRevision = anterior?.revisadaPorDocente === true && puntaje !== null;
+            const esMejor = puntaje !== null && (reemplazaRevision || mejorAnterior === null || puntaje > mejorAnterior);
+            const mejor = esMejor ? puntaje : mejorAnterior;
+            const notaFinal = anterior?.revisadaPorDocente && !reemplazaRevision ? anterior.nota : mejor;
+            const intento = {
+                puntaje, fecha, detalles, requiereRevision,
+                ...(reemplazaRevision ? { revisionAnterior: {
+                    nota: anterior.nota ?? null, comentario: anterior.comentario || '',
+                    fechaCalificacion: anterior.fechaCalificacion ?? null
+                } } : {})
+            };
+            const historialAnterior = [...(anterior?.historialIntentos || [])];
+            if (anterior && !historialAnterior.length) {
+                historialAnterior.push({
+                    puntaje: anterior.puntaje ?? null, fecha: anterior.fecha || '',
+                    detalles: anterior.detalles || [], requiereRevision: anterior.requiereRevision === true
+                });
+            }
+            const nuevo = {
+                ...anterior,
+                actividadId, estudianteId: currentUser.email, nombre: currentUser.name || '',
+                programa: currentUser.programa || '', puntaje: mejor,
+                ...(puntaje !== null && !anterior?.revisadaPorDocente ? { nota: null, calificacion: null } : {}),
+                ...(reemplazaRevision ? {
+                    nota: null, calificacion: null, comentario: '', fechaCalificacion: null,
+                    revisadaPorDocente: false, reemplazaRevisionAnterior: true
+                } : {}),
+                aprobado: notaFinal !== null && notaFinal !== undefined && notaFinal >= (actividad.puntuacionMinima ?? 70),
+                fecha, fechaActualizacion: fecha, detalles: esMejor || !anterior ? detalles : (anterior.detalles || []),
+                intentosRealizados: intentosRealizados + 1,
+                historialIntentos: [...historialAnterior, intento],
+                requiereRevision
+            };
+            transaction.set(ref, nuevo);
+            return nuevo;
         });
     } catch(e) {
         console.error('No se pudo guardar resultado en Firestore:', e);
-        alert('No se pudo guardar la calificación. Revisa tu conexión e intenta enviar nuevamente.');
+        alert('No se pudo guardar la calificación: ' + e.message);
         return;
     }
 
-    const resultado = {
-        puntaje,
-        aprobado,
-        fecha: new Date().toISOString(),
-        detalles
-    };
-
+    // Mostrar resultado en el modal
     mostrarResultadoInteractivo(actividad, resultado);
 
     // Actualizar contadores después de completar actividad interactiva
     if (currentUser) {
-        const actividadEnLista = allActividades.find(a => a.id === actividadId);
+        const actividadEnLista = allActividades.find(a => a.id === actividadId && a.esInteractiva);
         if (actividadEnLista) {
-            actividadEnLista.isCompleted = true;
+            actividadEnLista.isCompleted = resultado.aprobado;
             actividadEnLista.isSubmitted = true;
-            actividadEnLista.entrega = {
-                actividadId,
-                estudianteId: currentUser.email,
-                puntaje,
-                aprobado,
-                fecha: new Date().toISOString(),
-                detalles
-            };
+            actividadEnLista.entrega = resultado;
         }
         updateActividadesStats();
         updateDashboard();
@@ -5329,19 +5330,25 @@ Responde SOLO con un número decimal entre 0 y 1 representando el puntaje (ej: 0
 }
 
 function mostrarResultadoInteractivo(actividad, resultado) {
-    const { puntaje, aprobado, fecha, detalles } = resultado;
+    const { fecha, detalles } = resultado;
+    const puntaje = CharlotteCalificaciones.actividadNota(resultado);
+    const aprobado = puntaje !== null && puntaje >= (actividad.puntuacionMinima ?? 70);
+    const intentos = resultado.intentosRealizados || 1;
+    const intentosMaximos = (actividad.intentosMaximos || 3) + (resultado.reintentosExtra || 0);
     document.getElementById('modalTitle').textContent = aprobado ? '¡Actividad Completada!' : 'Resultado de la Actividad';
     document.getElementById('modalBody').innerHTML = `
         <div class="resultado-interactivo">
             <div class="resultado-circulo ${aprobado ? 'aprobado' : 'reprobado'}">
-                <div class="resultado-pct">${puntaje}%</div>
-                <div class="resultado-label">${aprobado ? '¡Aprobado!' : 'Intenta de nuevo'}</div>
+                <div class="resultado-pct">${puntaje === null ? '—' : puntaje + '%'}</div>
+                <div class="resultado-label">${puntaje === null ? 'Pendiente de revisión' : aprobado ? '¡Aprobado!' : 'No aprobado'}</div>
             </div>
             <div class="resultado-info">
                 <p><i class="fas fa-calendar"></i> Completado: ${new Date(fecha).toLocaleDateString('es-ES', {hour:'2-digit',minute:'2-digit'})}</p>
                 <p><i class="fas fa-trophy"></i> Mínimo para aprobar: ${actividad.puntuacionMinima || 70}%</p>
+                <p>Intentos: ${intentos}/${intentosMaximos}. Se conserva la mejor nota automática; una revisión docente prevalece.</p>
+                ${resultado.requiereRevision ? '<p>La última respuesta está pendiente de revisión docente.</p>' : ''}
             </div>
-            ${!aprobado ? `
+            ${intentos < intentosMaximos ? `
                 <button class="btn-modal btn-primary-modal" onclick="reiniciarActividadInteractiva('${actividad.id}')">
                     <i class="fas fa-redo"></i> Intentar de nuevo
                 </button>
@@ -5360,17 +5367,7 @@ function mostrarResultadoInteractivo(actividad, resultado) {
 }
 
 function reiniciarActividadInteractiva(actividadId) {
-    const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
-    const clave = `actividad-interactiva-resultado-${actividadId}-${currentUser?.email}`;
-    localStorage.removeItem(clave);
-    if (currentUser?.email) {
-        try {
-            deleteDoc(doc(db, 'entregas_interactivas', `${actividadId}-${currentUser.email}`));
-        } catch(e) {
-            console.warn('No se pudo eliminar resultado de Firestore:', e);
-        }
-    }
-    loadActividadInteractivaDetail(actividadId);
+    loadActividadInteractivaDetail(actividadId, true);
 }
 
 // =================== FIN ACTIVIDADES INTERACTIVAS ===================
@@ -6414,7 +6411,7 @@ async function loadActividadDetail(id) {
         const docRef = doc(db, 'activities', id);
         const docSnap = await getDoc(docRef);
         if (docSnap.exists()) {
-            const actividad = docSnap.data();
+            const actividad = { ...docSnap.data(), entrega: allActividades.find(item => item.id === id && !item.esInteractiva)?.entrega };
             document.getElementById('modalTitle').textContent = `Entregar: ${actividad.titulo}`;
             document.getElementById('modalBody').innerHTML = `
                 <div class="actividad-detail">
@@ -6461,7 +6458,7 @@ async function loadActividadDetail(id) {
                             <button class="btn-modal btn-secondary" onclick="guardarBorrador('${id}')">
                                 <i class="fas fa-save"></i> Guardar Borrador
                             </button>
-                            ${!actividad.entrega || !actividad.entrega.calificada ? '<button class="btn-modal btn-primary-modal" onclick="submitEntrega(\'' + id + '\')"><i class="fas fa-paper-plane"></i> Entregar Actividad</button>' : '<div class="entrega-calificada-msg"><i class="fas fa-check-circle"></i> Esta actividad ya ha sido calificada y no se puede modificar.</div>'}
+                            ${!actividad.entrega || !actividad.entrega.calificada || actividad.entrega.reintentoPermitido ? '<button class="btn-modal btn-primary-modal" onclick="submitEntrega(\'' + id + '\')"><i class="fas fa-paper-plane"></i> Entregar Actividad</button>' : '<div class="entrega-calificada-msg"><i class="fas fa-check-circle"></i> Esta actividad ya ha sido calificada y no se puede modificar.</div>'}
                         </div>
                         <div class="entrega-info">
                             <small><i class="fas fa-info-circle"></i> Tu entrega se guardará automáticamente cada 10 segundos</small>
@@ -6469,7 +6466,7 @@ async function loadActividadDetail(id) {
                         </div>
                     </div>
 
-                    ${actividad.entrega ? '<div class="entrega-section"><h3><i class="fas fa-paper-plane"></i> Entrega Enviada</h3><div class="entrega-enviada"><div class="entrega-meta"><span><i class="fas fa-calendar"></i> Enviada: ' + new Date(actividad.entrega.fechaEntrega).toLocaleDateString('es-ES') + '</span><span class="entrega-status ' + (actividad.entrega.calificada ? 'status-calificada' : 'status-pendiente') + '">' + (actividad.entrega.calificada ? 'Calificada' : 'Pendiente de calificación') + '</span></div><div class="entrega-contenido">' + actividad.entrega.entrega + '</div>' + (actividad.entrega.calificada ? '<div class="calificacion-section"><h4><i class="fas fa-star"></i> Calificación</h4><div class="calificacion-info"><div class="nota"><span class="nota-label">Nota:</span><span class="nota-value">' + (actividad.entrega.nota || 'Pendiente') + '</span></div>' + (actividad.entrega.comentario ? '<div class="comentario"><span class="comentario-label">Comentario del profesor:</span><div class="comentario-text">' + actividad.entrega.comentario + '</div></div>' : '<div class="comentario"><span class="comentario-label">Comentario del profesor:</span><div class="comentario-text">No hay comentario</div></div>') + '</div></div>' : '') + '</div></div>' : ''}
+                    ${actividad.entrega ? '<div class="entrega-section"><h3><i class="fas fa-paper-plane"></i> Entrega Enviada</h3><div class="entrega-enviada"><div class="entrega-meta"><span><i class="fas fa-calendar"></i> Enviada: ' + new Date(actividad.entrega.fechaEntrega).toLocaleDateString('es-ES') + '</span><span class="entrega-status ' + (actividad.entrega.calificada && !actividad.entrega.requiereRevision ? 'status-calificada' : 'status-pendiente') + '">' + (actividad.entrega.requiereRevision ? 'Pendiente de revisión' : (actividad.entrega.calificada ? 'Calificada' : 'Pendiente de calificación')) + '</span></div><div class="entrega-contenido">' + actividad.entrega.entrega + '</div>' + (actividad.entrega.calificada ? '<div class="calificacion-section"><h4><i class="fas fa-star"></i> Calificación</h4><div class="calificacion-info"><div class="nota"><span class="nota-label">Nota:</span><span class="nota-value">' + (CharlotteCalificaciones.actividadNota(actividad.entrega) ?? 'Pendiente') + (actividad.entrega.requiereRevision && !actividad.entrega.revisadaPorDocente ? ' (provisional)' : '') + '</span></div>' + (actividad.entrega.comentario ? '<div class="comentario"><span class="comentario-label">Comentario del profesor:</span><div class="comentario-text">' + actividad.entrega.comentario + '</div></div>' : '<div class="comentario"><span class="comentario-label">Comentario del profesor:</span><div class="comentario-text">No hay comentario</div></div>') + '</div></div>' : '') + '</div></div>' : ''}
                 </div>
             `;
             
@@ -6581,8 +6578,12 @@ async function loadActividadDetail(id) {
                             // RECUPERAR BORRADOR
                             const borrador = await recuperarBorrador(id);
                             if (borrador) {
-                                console.log(`✅ Cargando borrador guardado previamente`);
-                                editor.setData(borrador);
+                                if (editor.getData().trim()) {
+                                    alert('Hay un borrador guardado, pero no se cargó porque ya empezaste a escribir. Guarda tu texto antes de volver a abrir la actividad.');
+                                } else {
+                                    console.log(`✅ Cargando borrador guardado previamente`);
+                                    editor.setData(borrador);
+                                }
                             }
                             
                             // INICIAR AUTOGUARDADO CADA 10 SEGUNDOS
@@ -6779,48 +6780,67 @@ async function submitEntrega(actividadId) {
     try {
         // Obtener información de la actividad
         const actividadDoc = await getDoc(doc(db, 'activities', actividadId));
-        const actividadData = actividadDoc.exists ? actividadDoc.data() : {};
+        if (!actividadDoc.exists()) throw new Error('La actividad ya no existe.');
+        const actividadData = actividadDoc.data();
 
         // Usar ID compuesto para asegurar unicidad por actividad y estudiante
         const entregaId = `${actividadId}-${currentUser.email}`;
         const entregaRef = doc(db, 'entregas', entregaId);
         
-        // Verificar si ya existe y está calificada
-        const entregaSnap = await getDoc(entregaRef);
-        if (entregaSnap.exists() && entregaSnap.data().calificada) {
-            alert('Esta entrega ya ha sido calificada y no se puede modificar.');
-            return;
-        }
-        
-        await setDoc(entregaRef, {
-            actividadId,
-            estudianteId: currentUser.email,
-            nombre: currentUser.name,
-            programa: currentUser.programa,
-            entrega,
-            fechaEntrega: new Date().toISOString(),
-            calificada: false, // Siempre resetear calificación al actualizar
-            // Información de la actividad
-            actividadTitulo: actividadData.titulo || 'Sin título',
-            actividadDescripcion: actividadData.instrucciones || 'Sin descripción',
-            tipo: actividadData.tipo || 'General',
-            modulo: actividadData.modulo || null,
-            dificultad: actividadData.dificultad || null,
-            tiempoEstimado: actividadData.tiempoEstimado || null
+        const contenido = document.createElement('div');
+        contenido.innerHTML = entrega;
+        const contieneImagen = !!contenido.querySelector('img, video, audio, iframe, object, embed');
+        const evaluacion = contieneImagen ? null : CharlotteCalificaciones.calificarRubrica(contenido.textContent || '', actividadData.rubricaAutomatica);
+
+        const entregaGuardada = await runTransaction(db, async transaction => {
+            const snap = await transaction.get(entregaRef);
+            const anterior = snap.exists() ? snap.data() : null;
+            if (anterior?.calificada && !anterior.reintentoPermitido) throw new Error('Esta entrega ya ha sido calificada y no tiene un reintento autorizado.');
+            const notaAnterior = anterior?.calificacionAutomatica ?? null;
+            const revisadaAnterior = anterior?.revisadaPorDocente === true || (!!anterior?.calificada && anterior?.calificacionAutomatica == null && CharlotteCalificaciones.actividadNota(anterior) !== null);
+            const reemplazaRevision = revisadaAnterior && evaluacion !== null;
+            const mejor = evaluacion === null ? notaAnterior : (reemplazaRevision || notaAnterior === null ? evaluacion.nota : Math.max(notaAnterior, evaluacion.nota));
+            const revisada = revisadaAnterior && !reemplazaRevision;
+            const historial = anterior ? [...(anterior.historialIntentos || []), {
+                entrega: anterior.entrega || '', fechaEntrega: anterior.fechaEntrega || '',
+                nota: anterior.nota ?? null, calificacion: anterior.calificacion ?? null,
+                fechaCalificacion: anterior.fechaCalificacion ?? null,
+                revisadaPorDocente: revisadaAnterior, comentario: anterior.comentario || ''
+            }] : [];
+            const fechaEntrega = new Date().toISOString();
+            const datos = {
+                ...anterior,
+                actividadId, estudianteId: currentUser.email, nombre: currentUser.name || '',
+                programa: currentUser.programa || '', entrega, fechaEntrega, fechaActualizacion: fechaEntrega,
+                calificada: revisada || mejor !== null,
+                nota: revisada ? CharlotteCalificaciones.actividadNota(anterior) : mejor,
+                calificacionAutomatica: mejor,
+                ...(reemplazaRevision ? { calificacion: null, comentario: '', fechaCalificacion: null, reemplazaRevisionAnterior: true } : {}),
+                criteriosEvaluados: evaluacion?.detalles ?? [],
+                revisadaPorDocente: revisada,
+                requiereRevision: true, reintentoPermitido: false, historialIntentos: historial,
+                actividadTitulo: actividadData.titulo || 'Sin título',
+                actividadDescripcion: actividadData.instrucciones || 'Sin descripción',
+                tipo: actividadData.tipo || 'General', modulo: actividadData.modulo || null,
+                dificultad: actividadData.dificultad || null, tiempoEstimado: actividadData.tiempoEstimado || null
+            };
+            transaction.set(entregaRef, datos);
+            return datos;
         });
         
         // === BLOQUE 2: LIMPIAR AUTOGUARDADO ===
         detenerAutoguardado();
         await limpiarBorrador(actividadId);
-        localStorage.removeItem(`borrador-${actividadId}`);
         
-        alert('Entrega enviada exitosamente');
+        const notaGuardada = CharlotteCalificaciones.actividadNota(entregaGuardada);
+        alert(notaGuardada !== null ? `Entrega enviada. Nota vigente: ${notaGuardada}/100${entregaGuardada.revisadaPorDocente ? ' (revisada por docente)' : ' (provisional)'}. La nueva entrega está pendiente de revisión.` :
+            'Entrega enviada. La calificación está pendiente de revisión docente.');
         closeModal();
         // Recargar actividades para actualizar estado
         window.loadActividades();
     } catch (error) {
         console.error('Error submitting entrega:', error);
-        alert('Error al enviar la entrega');
+        alert('Error al enviar la entrega: ' + error.message);
     }
 }
 
@@ -6953,6 +6973,7 @@ window.isValidUrl = isValidUrl;
 let autoguardadoInterval = null;
 let ultimoGuardado = null;
 let actividadEnEdicion = null;
+let guardadoBorradorEnCurso = Promise.resolve();
 
 async function iniciarAutoguardado(actividadId) {
     actividadEnEdicion = actividadId;
@@ -6977,103 +6998,99 @@ function detenerAutoguardado() {
     console.log(`⏹️ Autoguardado detenido`);
 }
 
-async function guardarBorrador(actividadId, esAutoguardado = false) {
+function guardarBorrador(actividadId, esAutoguardado = false) {
     if (!entregaEditor) {
         console.warn('Editor no inicializado');
-        return;
+        if (!esAutoguardado) alert('No se pudo guardar el borrador: el editor no está disponible.');
+        return Promise.resolve();
     }
     
     const content = entregaEditor.getData();
-    if (!content.trim()) return; // No guardar si está vacío
-    
-    try {
-        const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || '{}');
-        if (!currentUser.id) return;
-        
-        // Mostrar indicador de guardando
+    if (!content.trim()) return Promise.resolve();
+
+    guardadoBorradorEnCurso = guardadoBorradorEnCurso.then(async () => {
         const indicador = document.getElementById('autoguardado-indicator');
-        if (indicador) {
-            indicador.textContent = '💾 Guardando...';
-            indicador.style.color = '#f59e0b';
-        }
-        
-        // Guardar en Firestore bajo /borradores/{userId}/{actividadId}
-        const borradorRef = doc(db, 'borradores', currentUser.id, 'actividades', actividadId);
-        await setDoc(borradorRef, {
-            contenido: content,
-            actividadId: actividadId,
-            usuarioID: currentUser.id,
-            usuarioEmail: currentUser.email,
-            fechaGuardado: new Date().toISOString(),
-            esAutoguardado: esAutoguardado
-        }, { merge: true }); // merge=true para no sobrescribir otros campos
-        
-        ultimoGuardado = Date.now();
-        
-        // Actualizar indicador
-        if (indicador) {
-            indicador.textContent = '✅ Guardado hace unos segundos';
-            indicador.style.color = '#10b981';
-        }
-        
-        // Ocultar después de 3 segundos
-        if (!esAutoguardado) {
-            setTimeout(() => {
-                if (indicador) indicador.textContent = '';
-            }, 3000);
-        }
-        
-        console.log(`✅ Borrador guardado en Firestore (${esAutoguardado ? 'automático' : 'manual'})`);
-        
-    } catch (error) {
-        console.error('Error al guardar borrador:', error);
-        
-        const indicador = document.getElementById('autoguardado-indicator');
-        if (indicador) {
-            indicador.textContent = '❌ Error al guardar';
-            indicador.style.color = '#ef4444';
-        }
-        
-        // Si es QuotaExceededError del navegador, intentar con localStorage como backup
-        if (error.message.includes('Quota')) {
+        try {
+            const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || '{}');
+            if (!currentUser.email) throw new Error('No se identificó la cuenta del estudiante.');
+            const fechaGuardado = new Date().toISOString();
+            const borrador = { contenido: content, actividadId, usuarioEmail: currentUser.email, fechaGuardado, esAutoguardado };
+            let respaldoLocal = false;
             try {
-                localStorage.setItem(`borrador-${actividadId}`, content);
-                console.warn('⚠️ Guardado en localStorage como backup');
-            } catch(e) {
-                console.error('No se pudo guardar ni en Firestore ni en localStorage');
+                localStorage.setItem(actividadStorageKey(actividadId, 'borrador'), JSON.stringify(borrador));
+                respaldoLocal = true;
+            } catch (error) {
+                console.warn('No se pudo guardar respaldo local del borrador:', error);
             }
+            if (indicador) {
+                indicador.textContent = '💾 Guardando...';
+                indicador.style.color = '#f59e0b';
+            }
+            try {
+                const usuarioFirebase = auth.currentUser;
+                if (!usuarioFirebase?.uid || (usuarioFirebase.email || '').toLowerCase() !== currentUser.email.toLowerCase()) {
+                    throw new Error('La sesión de Firebase no coincide con la cuenta del estudiante.');
+                }
+                const borradorRef = doc(db, 'borradores', usuarioFirebase.uid, 'actividades', actividadId);
+                await setDoc(borradorRef, { ...borrador, usuarioID: usuarioFirebase.uid }, { merge: true });
+                ultimoGuardado = Date.now();
+                if (indicador) {
+                    indicador.textContent = '✅ Guardado hace unos segundos';
+                    indicador.style.color = '#10b981';
+                }
+                if (!esAutoguardado) setTimeout(() => { if (indicador) indicador.textContent = ''; }, 3000);
+            } catch (error) {
+                console.error('Error al guardar borrador en Firestore:', error);
+                if (!respaldoLocal) throw error;
+                ultimoGuardado = Date.now();
+                if (indicador) {
+                    indicador.textContent = '⚠️ Guardado solo en este dispositivo; revisa tu conexión.';
+                    indicador.style.color = '#b45309';
+                }
+                if (!esAutoguardado) alert('El borrador se guardó solo en este dispositivo. Revisa tu conexión.');
+            }
+        } catch (error) {
+            console.error('No se pudo guardar el borrador:', error);
+            if (indicador) {
+                indicador.textContent = '❌ No se pudo guardar el borrador';
+                indicador.style.color = '#ef4444';
+            }
+            if (!esAutoguardado) alert('No se pudo guardar el borrador: ' + error.message);
         }
-    }
+    });
+    return guardadoBorradorEnCurso;
 }
 
 async function recuperarBorrador(actividadId) {
-    try {
-        const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || '{}');
-        if (!currentUser.id) return null;
-        
-        // Intentar obtener de Firestore  
-        const borradorRef = doc(db, 'borradores', currentUser.id, 'actividades', actividadId);
-        const borradorSnap = await getDoc(borradorRef);
-        
-        if (borradorSnap.exists()) {
-            const borrador = borradorSnap.data();
-            const fechaGuardado = new Date(borrador.fechaGuardado);
-            console.log(`📝 Borrador recuperado (guardado: ${fechaGuardado.toLocaleString()})`);
-            return borrador.contenido;
-        }
-        
-        // Fallback a localStorage
-        const borradorLocal = localStorage.getItem(`borrador-${actividadId}`);
-        if (borradorLocal) {
-            console.log(`📝 Borrador recuperado de localStorage`);
-            return borradorLocal;
-        }
-        
-        return null;
-    } catch (error) {
-        console.error('Error al recuperar borrador:', error);
+    const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || '{}');
+    if (!currentUser.email) {
+        alert('No se pudo recuperar el borrador: no se identificó la cuenta del estudiante.');
         return null;
     }
+    let local = null;
+    try {
+        const contenido = localStorage.getItem(actividadStorageKey(actividadId, 'borrador'));
+        if (contenido) local = JSON.parse(contenido);
+    } catch (error) {
+        console.error('Error leyendo el respaldo local del borrador:', error);
+        alert('No se pudo leer el respaldo local del borrador.');
+    }
+    try {
+        const usuarioFirebase = auth.currentUser;
+        if (!usuarioFirebase?.uid || (usuarioFirebase.email || '').toLowerCase() !== currentUser.email.toLowerCase()) {
+            throw new Error('La sesión de Firebase no coincide con la cuenta del estudiante.');
+        }
+        const borradorRef = doc(db, 'borradores', usuarioFirebase.uid, 'actividades', actividadId);
+        const borradorSnap = await getDoc(borradorRef);
+        if (borradorSnap.exists()) {
+            const borrador = borradorSnap.data();
+            if (!local || (Date.parse(borrador.fechaGuardado) || 0) >= (Date.parse(local.fechaGuardado) || 0)) return borrador.contenido;
+        }
+    } catch (error) {
+        console.error('Error al recuperar borrador de Firestore:', error);
+        alert(local ? 'Se recuperó el respaldo local; no se pudo consultar el borrador en la nube.' : 'No se pudo consultar el borrador en la nube. Revisa tu conexión antes de continuar.');
+    }
+    return local?.contenido || null;
 }
 
 async function validarPrerrequisitos(actividadId) {
@@ -7106,16 +7123,20 @@ async function validarPrerrequisitos(actividadId) {
 async function limpiarBorrador(actividadId) {
     try {
         const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || '{}');
-        if (!currentUser.id) return;
-        
-        const borradorRef = doc(db, 'borradores', currentUser.id, 'actividades', actividadId);
+        await guardadoBorradorEnCurso;
+        if (!currentUser.email) throw new Error('No se identificó la cuenta del estudiante.');
+        const usuarioFirebase = auth.currentUser;
+        if (!usuarioFirebase?.uid || (usuarioFirebase.email || '').toLowerCase() !== currentUser.email.toLowerCase()) {
+            throw new Error('La sesión de Firebase no coincide con la cuenta del estudiante.');
+        }
+        const borradorRef = doc(db, 'borradores', usuarioFirebase.uid, 'actividades', actividadId);
         await deleteDoc(borradorRef);
-        
-        localStorage.removeItem(`borrador-${actividadId}`);
+        localStorage.removeItem(actividadStorageKey(actividadId, 'borrador'));
         
         console.log(`🗑️ Borrador eliminado`);
     } catch (error) {
         console.error('Error limpiando borrador:', error);
+        alert('La entrega se guardó, pero no se pudo limpiar el borrador: ' + error.message);
     }
 }
 
@@ -7555,202 +7576,8 @@ window.actualizarEscrituraLibre = actualizarEscrituraLibre;
 
 // =================== FUNCIONES CALIFICACIONES ===================
 
-function normalizeModuloKey(rawModulo) {
-    if (rawModulo === null || rawModulo === undefined) return null;
-    if (typeof rawModulo === 'number' && Number.isFinite(rawModulo)) {
-        const n = Math.trunc(rawModulo);
-        if (n >= 1 && n <= 4) return `modulo${n}`;
-    }
-    const text = rawModulo.toString().trim().toLowerCase();
-    if (!text) return null;
-    const direct = text.match(/^modulo\s*([1-4])$/);
-    if (direct) return `modulo${direct[1]}`;
-    const withAccent = text.match(/m[óo]dulo\s*[-_:]?\s*([1-4])/);
-    if (withAccent) return `modulo${withAccent[1]}`;
-    const compact = text.match(/^m\s*[-_:]?\s*([1-4])$/);
-    if (compact) return `modulo${compact[1]}`;
-    const digitOnly = text.match(/^([1-4])$/);
-    if (digitOnly) return `modulo${digitOnly[1]}`;
-    return null;
-}
-
-function resolveEvaluacionModuloKey(evaluacion, programa = '') {
-    const rawModulo = evaluacion?.modulo || evaluacion?.moduloId || evaluacion?.evaluacionInfo?.modulo || evaluacion?.evaluacionInfo?.moduloId;
-    const normalized = normalizeModuloKey(rawModulo);
-    if (normalized) return normalized;
-
-    const moduloRaw = (rawModulo || '').toString().toLowerCase();
-    const tituloRaw = (evaluacion?.titulo || evaluacion?.evaluacionInfo?.titulo || '').toString().toLowerCase();
-    const bag = `${moduloRaw} ${tituloRaw}`;
-
-    const prog = (programa || '').toLowerCase();
-    let moduloMap;
-    if (prog.includes('panaderia') || prog.includes('panadería')) {
-        moduloMap = {
-            modulo1: ['modulo1', 'm1', 'panaderia', 'panadería', 'panes'],
-            modulo2: ['modulo2', 'm2', 'galleteria', 'galletería', 'galletas', 'bizcocho'],
-            modulo3: ['modulo3', 'm3', 'pasteleria', 'pastelería', 'pasteles'],
-            modulo4: ['modulo4', 'm4', 'reposteria', 'repostería', 'postres']
-        };
-    } else if (prog.includes('belleza')) {
-        moduloMap = {
-            modulo1: ['modulo1', 'm1', 'diseño', 'mirada', 'ojos', 'cejas'],
-            modulo2: ['modulo2', 'm2', 'maquillaje', 'makeup'],
-            modulo3: ['modulo3', 'm3', 'estilismo', 'corte', 'peinado', 'cabello'],
-            modulo4: ['modulo4', 'm4', 'nails', 'uñas', 'designer']
-        };
-    } else {
-        moduloMap = {
-            modulo1: ['modulo1', 'm1'],
-            modulo2: ['modulo2', 'm2'],
-            modulo3: ['modulo3', 'm3'],
-            modulo4: ['modulo4', 'm4']
-        };
-    }
-
-    for (const [moduloKey, keys] of Object.entries(moduloMap)) {
-        if (keys.some(keyword => bag.includes(keyword))) return moduloKey;
-    }
-    return null;
-}
-
-// Función para actualizar las notas de evaluaciones en la sección de calificaciones
-// Calcula sobre 2 puntos: 100% = 2, 50% = 1, etc.
-async function actualizarNotasEvaluacionesPorModulo() {
-    const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
-    if (!currentUser) return;
-
-    // Inicializar calificacionesEvaluacionesGuardadas si no existe
-    if (!window.calificacionesEvaluacionesGuardadas) {
-        window.calificacionesEvaluacionesGuardadas = {};
-    }
-
-    const programa = (currentUser.programa || '').toLowerCase();
-
-    // Inicializar contadores por módulo
-    const moduloNotas = {
-        'modulo1': { total: 0, count: 0 },
-        'modulo2': { total: 0, count: 0 },
-        'modulo3': { total: 0, count: 0 },
-        'modulo4': { total: 0, count: 0 }
-    };
-    
-    // Calcular la nota promedio de evaluaciones por módulo
-    allEvaluaciones.forEach(evaluacion => {
-        if (evaluacion.calificacionRecalculada !== null && evaluacion.calificacionRecalculada !== undefined) {
-            const moduloAsignado = resolveEvaluacionModuloKey(evaluacion, programa);
-            if (!moduloAsignado) {
-                console.warn('Evaluación calificada sin módulo; no se asigna a calificaciones:', evaluacion.id || evaluacion.titulo);
-                return;
-            }
-            
-            // Convertir calificación porcentual a escala de 2 puntos
-            const notaEscala2 = (evaluacion.calificacionRecalculada / 100) * 2;
-
-            moduloNotas[moduloAsignado].total += notaEscala2;
-            moduloNotas[moduloAsignado].count++;
-        }
-    });
-    
-    const hayEvaluacionesCalificadas = Object.values(moduloNotas).some(datos => datos.count > 0);
-
-    // Actualizar UI con las notas calculadas
-    for (let i = 1; i <= 4; i++) {
-        const moduloKey = `modulo${i}`;
-        const datos = moduloNotas[moduloKey];
-        
-        // Obtener la nota guardada previamente en la base de datos
-        const notaGuardada = window.calificacionesEvaluacionesGuardadas?.[moduloKey] || 0;
-        
-        // Calcular nota de evaluaciones respondidas
-        const notaCalculada = datos.count > 0 ? (datos.total / datos.count) : 0;
-        
-        // Si hay evaluaciones completadas, usar la nota calculada (ahora corregida)
-        // Si no hay evaluaciones, usar la nota guardada
-        const notaFinal = datos.count > 0 ? notaCalculada : (hayEvaluacionesCalificadas ? 0 : notaGuardada);
-        
-        // Si hay evaluaciones completadas, guardar/actualizar automáticamente en Firebase
-        if (datos.count > 0) {
-            // Validar que tenemos los datos necesarios
-            if (!currentUser || !currentUser.email) {
-                console.error('Usuario no válido para guardar calificaciones');
-                return;
-            }
-            
-            try {
-                // Definir los datos de la calificación
-                const califData = {
-                    estudianteId: currentUser.email,
-                    modulo: moduloKey,
-                    evaluaciones: notaCalculada,
-                    actividades: 0, // Se actualizará desde otro lugar
-                    practica: 0, // Se actualizará desde otro lugar
-                    fechaActualizacion: new Date().toISOString(),
-                    programa: currentUser.programa || ''
-                };
-                
-                // Buscar si ya existe una calificación para este módulo y estudiante
-                const existingSnapshot = await getDocs(query(collection(db, 'calificaciones_modulos'),
-                    where('estudianteId', '==', currentUser.email),
-                    where('modulo', '==', moduloKey),
-                    limit(1)
-                ));
-
-                const updateData = {
-                    evaluaciones: notaCalculada,
-                    fechaActualizacion: new Date().toISOString(),
-                    programa: currentUser.programa || ''
-                };
-
-                if (!existingSnapshot.empty) {
-                    // Actualizar existente - SOLO el campo evaluaciones
-                    const docId = existingSnapshot.docs[0].id;
-                    await updateDoc(doc(db, 'calificaciones_modulos', docId), updateData);
-                    console.log(`✅ Calificación de evaluaciones actualizada en ${moduloKey} para ${currentUser.email}`);
-                } else {
-                    // Crear nueva con valores por defecto
-                    const califData = {
-                        estudianteId: currentUser.email,
-                        modulo: moduloKey,
-                        evaluaciones: notaCalculada,
-                        actividades: 0,
-                        practica: 0,
-                        fechaActualizacion: new Date().toISOString(),
-                        programa: currentUser.programa || ''
-                    };
-                    await addDoc(collection(db, 'calificaciones_modulos'), califData);
-                    console.log(`🆕 Nueva calificación creada en ${moduloKey} para ${currentUser.email}`);
-                }
-                
-                // Actualizar el valor guardado para evitar re-guardar en la misma sesión
-                window.calificacionesEvaluacionesGuardadas[moduloKey] = notaCalculada;
-            } catch (error) {
-                console.error(`Error guardando calificación calculada para módulo ${moduloKey}:`, error);
-                console.error('Detalles del error:', {
-                    message: error.message,
-                    code: error.code,
-                    modulo: moduloKey,
-                    estudiante: currentUser?.email,
-                    nota: notaCalculada
-                });
-            }
-        }
-        
-        const elemento = document.getElementById(`${moduloKey}Evaluaciones`);
-        if (elemento) {
-            elemento.textContent = notaFinal.toFixed(1);
-        }
-        
-        // También actualizar el score total del módulo
-        actualizarScoreModulo(i);
-    }
-    
-    // Actualizar total final
-    actualizarTotalFinal();
-}
-
 // Función para actualizar el score total de un módulo
-function actualizarScoreModulo(moduloNum) {
+function actualizarScoreModulo(moduloNum, totalCalculado) {
     const moduloId = `modulo${moduloNum}`;
     const actividadesEl = document.getElementById(`${moduloId}Actividades`);
     const evaluacionesEl = document.getElementById(`${moduloId}Evaluaciones`);
@@ -7765,17 +7592,20 @@ function actualizarScoreModulo(moduloNum) {
     const practica = parseFloat(practicaEl?.textContent || '0') || 0;
     const feria = parseFloat(feriaEl?.textContent || '0') || 0;
 
-    const total = practica + evaluaciones + feria + actividades;
-    const maxScore = 10.0; // actividades 1 + evaluaciones 2 + practica 6 + feria 1
+    const total = totalCalculado ?? (practica + evaluaciones + feria + actividades);
+    const maxScore = 10.0;
     const percentage = Math.min((total / maxScore) * 100, 100);
 
-    if (scoreEl) scoreEl.textContent = total.toFixed(1);
+    if (scoreEl) {
+        scoreEl.textContent = total.toFixed(1);
+        scoreEl.dataset.score = total;
+    }
     if (progressEl) progressEl.style.width = `${percentage}%`;
     if (percentEl) percentEl.textContent = `${Math.round(percentage)}%`;
 
     // Actualizar clase de color según el rendimiento
     if (progressEl) {
-        progressEl.className = 'progress-fill';
+        progressEl.className = 'new-progress-fill';
         if (percentage >= 80) {
             progressEl.classList.add('excellent');
         } else if (percentage >= 60) {
@@ -7790,11 +7620,11 @@ function actualizarScoreModulo(moduloNum) {
     // Actualizar color del valor de calificación
     if (scoreEl) {
         scoreEl.className = 'new-final-grade';
-        if (total >= 8.0) {
+        if (total >= 8) {
             scoreEl.classList.add('excellent');
-        } else if (total >= 6.0) {
+        } else if (total >= 6) {
             scoreEl.classList.add('good');
-        } else if (total >= 4.0) {
+        } else if (total >= 4) {
             scoreEl.classList.add('average');
         } else {
             scoreEl.classList.add('needs-improvement');
@@ -7809,14 +7639,12 @@ function actualizarTotalFinal() {
 
     for (let i = 1; i <= 4; i++) {
         const scoreEl = document.getElementById(`modulo${i}ScoreMain`);
-        const score = parseFloat(scoreEl?.textContent || '0') || 0;
-        if (score > 0) {
-            totalFinal += score;
-            modulosConDatos++;
-        }
+        const score = parseFloat(scoreEl?.dataset.score || scoreEl?.textContent || '0') || 0;
+        totalFinal += score;
+        if (score > 0) modulosConDatos++;
     }
 
-    const promedioFinal = modulosConDatos > 0 ? totalFinal / modulosConDatos : 0;
+    const promedioFinal = totalFinal / 4;
 
     // Si no hay calificaciones, mostrar mensaje alternativo SOLO si no hay interfaz nueva renderizada
     const container = document.getElementById('gradesContainer');
@@ -7844,6 +7672,34 @@ function actualizarTotalFinal() {
     if (totalScoreEl) totalScoreEl.textContent = promedioFinal.toFixed(1);
     if (totalPonderadoEl) totalPonderadoEl.textContent = promedioFinal.toFixed(1);
 }
+
+function obtenerNombresModulosCalificaciones(programaTexto) {
+    const programa = (programaTexto || '').toLowerCase();
+    if (programa.includes('panaderia') || programa.includes('panadería')) {
+        return { modulo1: 'Panadería', modulo2: 'Galletaría', modulo3: 'Pastelería', modulo4: 'Repostería' };
+    }
+    if (programa.includes('belleza')) {
+        return { modulo1: 'Diseño de Mirada', modulo2: 'Maquillaje', modulo3: 'Estilismo', modulo4: 'Nails Designer' };
+    }
+    return { modulo1: 'Módulo 1', modulo2: 'Módulo 2', modulo3: 'Módulo 3', modulo4: 'Módulo 4' };
+}
+
+function verDetalleModuloCalificaciones(moduloId) {
+    const datos = window.resumenesCalificaciones?.[moduloId];
+    if (!datos) return;
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed; inset:0; background:rgba(15,23,42,0.6); z-index:10000; display:flex; align-items:center; justify-content:center; padding:1rem;';
+    overlay.innerHTML = `
+        <div role="dialog" aria-modal="true" style="background:white; border-radius:14px; width:min(92vw, 560px); max-height:85vh; overflow-y:auto; padding:1.4rem;">
+            <div style="display:flex; justify-content:flex-end;"><button type="button" aria-label="Cerrar" style="border:none; background:none; font-size:1.5rem; cursor:pointer;">&times;</button></div>
+            ${CharlotteCalificaciones.detalleHtml(datos.resumen, datos.nombre)}
+        </div>`;
+    overlay.addEventListener('click', event => {
+        if (event.target === overlay || event.target.closest('button[aria-label="Cerrar"]')) overlay.remove();
+    });
+    document.body.appendChild(overlay);
+}
+window.verDetalleModuloCalificaciones = verDetalleModuloCalificaciones;
 
 // Función para renderizar módulos dinámicamente según el programa
 function renderModulosCalificaciones() {
@@ -7899,6 +7755,9 @@ function renderModulosCalificaciones() {
             <div class="grades-header">
                 <h2><i class="${programaIcon}"></i> Mis Calificaciones</h2>
                 <p>Programa de ${programa.includes('panaderia') || programa.includes('panadería') ? 'Panadería' : programa.includes('belleza') ? 'Belleza' : 'Estudios'}</p>
+                <p>Promedio final de los 4 módulos: <strong id="totalScore">0.0</strong>/10</p>
+                <p id="asistenciaResumenCalif" style="color:#475569; font-size:0.9rem;"></p>
+                <p style="color:#475569; font-size:0.85rem;">Tus notas se calculan automáticamente con tus actividades, clases interactivas, foros, evaluaciones y las notas de tu docente. El administrador puede ajustar una nota manualmente.</p>
             </div>
 
             <div class="grades-grid">
@@ -7918,19 +7777,19 @@ function renderModulosCalificaciones() {
 
                 <div class="new-grade-card-content">
                     <div class="new-grade-item">
-                        <span class="new-grade-label">Actividades</span>
+                        <span class="new-grade-label">Actividades <span id="${modulo.id}FuenteActividades"></span></span>
                         <span class="new-grade-value" id="${modulo.id}Actividades">0.0</span>
                     </div>
                     <div class="new-grade-item">
-                        <span class="new-grade-label">Evaluaciones</span>
+                        <span class="new-grade-label">Evaluaciones <span id="${modulo.id}FuenteEvaluaciones"></span></span>
                         <span class="new-grade-value" id="${modulo.id}Evaluaciones">0.0</span>
                     </div>
                     <div class="new-grade-item">
-                        <span class="new-grade-label">Práctica</span>
+                        <span class="new-grade-label">Práctica <span id="${modulo.id}FuentePractica"></span></span>
                         <span class="new-grade-value" id="${modulo.id}Practica">0.0</span>
                     </div>
                     <div class="new-grade-item">
-                        <span class="new-grade-label">Feria</span>
+                        <span class="new-grade-label">Feria <span id="${modulo.id}FuenteFeria"></span></span>
                         <span class="new-grade-value" id="${modulo.id}Feria">0.0</span>
                     </div>
                 </div>
@@ -7941,25 +7800,13 @@ function renderModulosCalificaciones() {
                     <div class="new-progress-bar">
                         <div class="new-progress-fill ${gradeClass}" id="${modulo.id}ProgressFill"></div>
                     </div>
+                    <button type="button" onclick="verDetalleModuloCalificaciones('${modulo.id}')" style="margin-top:0.8rem; width:100%; padding:0.5rem; border:1px solid #cbd5e1; border-radius:8px; background:white; cursor:pointer; font-weight:600;">Ver detalle</button>
                 </div>
             </div>
         `;
     });
 
     html += `
-            </div>
-        </div>
-
-        <!-- Modal de Detalles de Módulo -->
-        <div id="moduleDetailModal" class="modal">
-            <div class="modal-content modal-large">
-                <div class="modal-header">
-                    <h2 id="moduleDetailTitle">Detalles del Módulo</h2>
-                    <span class="modal-close">&times;</span>
-                </div>
-                <div class="modal-body" id="moduleDetailContent">
-                    <!-- Contenido dinámico del módulo -->
-                </div>
             </div>
         </div>
     `;
@@ -7976,294 +7823,116 @@ function renderModulosCalificaciones() {
 
 async function loadCalificaciones() {
     const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
-    if (!currentUser) return;
-
-    // Renderizar módulos según el programa
+    if (!currentUser || !currentUser.email) return;
     renderModulosCalificaciones();
-    
     try {
-        const [modulosSnapshot, entregasSnapshot, evaluacionesSnapshot, actividadesGlobalSnapshot, entregasIASnapshot, evaluacionesCatalogoSnapshot] = await Promise.all([
-            getDocs(query(collection(db, 'calificaciones_modulos'), where('estudianteId', '==', currentUser.email))),
+        const avisos = [];
+        const opcional = async (nombre, consulta) => {
+            try {
+                return (await consulta).docs.map(item => ({ ...item.data(), id: item.id }));
+            } catch (error) {
+                console.error(`No se pudo cargar ${nombre}:`, error);
+                avisos.push(nombre);
+                return [];
+            }
+        };
+        const porEstudiante = (coleccion, campo, valores) => Promise.all(
+            [...new Set(valores.filter(Boolean))].map(valor => getDocs(query(collection(db, coleccion), where(campo, '==', valor))))
+        ).then(resultados => ({ docs: resultados.flatMap(resultado => resultado.docs) }));
+        const [modulos, entregas, entregasIA, actividades, actividadesIA, resultados, respuestas, catalogo, configuracion,
+            clases, progresoClases, foros, respuestasForos, notasDocente, asistencias] = await Promise.all([
+            Promise.all([...new Set([currentUser.email, currentUser.email.trim().toLowerCase(), currentUser.uid, currentUser.userId].filter(Boolean))]
+                .map(id => getDocs(query(collection(db, 'calificaciones_modulos'), where('estudianteId', '==', id))))),
             getDocs(query(collection(db, 'entregas'), where('estudianteId', '==', currentUser.email))),
-            getDocs(query(collection(db, 'resultados_evaluaciones'), where('estudianteId', '==', currentUser.email))),
-            getDocs(collection(db, 'activities')),
             getDocs(query(collection(db, 'entregas_interactivas'), where('estudianteId', '==', currentUser.email))),
-            getDocs(collection(db, 'evaluaciones'))
+            getDocs(collection(db, 'activities')),
+            getDocs(collection(db, 'actividades_interactivas')),
+            getDocs(query(collection(db, 'resultados_evaluaciones'), where('estudianteId', '==', currentUser.email))),
+            getDocs(query(collection(db, 'respuestasEvaluaciones'), where('estudianteId', '==', currentUser.email))),
+            getDocs(collection(db, 'evaluaciones')),
+            getDoc(doc(db, 'ponderaciones_calificaciones', CharlotteCalificaciones.programaKey(currentUser.programa))),
+            opcional('las clases interactivas', getDocs(query(collection(db, 'clasesInteractivas'), where('visible', '==', true)))),
+            opcional('el progreso de clases interactivas', getDocs(query(collection(db, 'clasesInteractivasProgreso'), where('estudianteId', '==', currentUser.email)))),
+            opcional('los foros', getDocs(query(collection(db, 'foros'), where('status', '==', 'approved')))),
+            opcional('tu participación en foros', currentUser.id ? getDocs(query(collection(db, 'respuestasForos'), where('autorId', '==', currentUser.id))) : { docs: [] }),
+            opcional('las notas de tu docente', porEstudiante('teacher_grades', 'studentEmail', [currentUser.email])),
+            opcional('tu asistencia', getDocs(query(collection(db, 'asistencias'), where('estudianteEmail', '==', currentUser.email))))
         ]);
-
-        const actividadesIASnapshot = await getDocs(collection(db, 'actividades_interactivas'));
-
-        const modulosCalif = {};
-        modulosSnapshot.forEach(doc => {
-            const data = doc.data();
-            modulosCalif[data.modulo] = data;
-        });
-
-        const actividadesById = {};
-        const evaluacionesCatalogoById = new Map();
-        evaluacionesCatalogoSnapshot.forEach(doc => {
-            evaluacionesCatalogoById.set(doc.id, { id: doc.id, ...doc.data() });
-        });
-        actividadesGlobalSnapshot.forEach(doc => {
-            const data = doc.data();
-            actividadesById[doc.id] = data;
-        });
-        actividadesIASnapshot.forEach(doc => {
-            const data = doc.data();
-            actividadesById[doc.id] = data;
-        });
-
-        const entregas = entregasSnapshot.docs.map(doc => doc.data()).filter(e => e.calificada);
-        const entregasIA = entregasIASnapshot.docs.map(doc => doc.data()).filter(e => e.puntaje !== undefined && e.puntaje !== null);
-        const evaluaciones = evaluacionesSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })).filter(e => e.calificada);
-
-        const totalActividadesPorModulo = {};
-        const programaEstudiante = (currentUser.programa || '').toLowerCase();
-        Object.values(actividadesById).forEach(actividad => {
-            if (!actividad || !actividad.modulo) return;
-            let moduloKey = actividad.modulo;
-            if (typeof moduloKey === 'number') {
-                moduloKey = `modulo${moduloKey}`;
-            } else if (typeof moduloKey === 'string' && !moduloKey.startsWith('modulo')) {
-                moduloKey = `modulo${moduloKey}`;
+        const configs = configuracion.exists() ? configuracion.data().modulos || {} : {};
+        const grades = {};
+        const gradeIds = new Set();
+        modulos.forEach(snapshot => snapshot.forEach(item => {
+            if (gradeIds.has(item.id)) return;
+            gradeIds.add(item.id);
+            const data = { ...item.data(), idCalificacion: item.id };
+            const key = CharlotteCalificaciones.moduloKey(data.modulo);
+            if (key) {
+                if (!grades[key]) grades[key] = [];
+                grades[key].push(data);
             }
-            if (actividad.esInteractiva) return;
-            const actividadPrograma = (actividad.programa || '').toLowerCase();
-            if (!programaEstudiante || actividadPrograma === programaEstudiante || !actividadPrograma) {
-                totalActividadesPorModulo[moduloKey] = (totalActividadesPorModulo[moduloKey] || 0) + 1;
+        }));
+        Object.keys(grades).forEach(key => { grades[key] = CharlotteCalificaciones.combinarCalificaciones(grades[key]); });
+        const activityList = [
+            ...actividades.docs.map(item => ({ ...item.data(), id: item.id, tipoCalificacion: 'manual' })),
+            ...actividadesIA.docs.map(item => ({ ...item.data(), id: item.id, tipoCalificacion: 'interactiva' })),
+            ...clases.map(item => ({ ...item, tipoCalificacion: 'clase' })),
+            ...foros.map(item => ({ ...item, tipoCalificacion: 'foro' }))
+        ];
+        const submissions = [
+            ...entregas.docs.map(item => ({ ...item.data(), tipoCalificacion: 'manual' })),
+            ...entregasIA.docs.map(item => ({ ...item.data(), tipoCalificacion: 'interactiva' }))
+        ];
+        const evaluations = CharlotteCalificaciones.prepararEvaluaciones(
+            [...resultados.docs, ...respuestas.docs].map(item => ({ ...item.data(), id: item.id })),
+            catalogo.docs.map(item => ({ ...item.data(), id: item.id }))
+        );
+        const nombresModulo = obtenerNombresModulosCalificaciones(currentUser.programa);
+        const resumenes = {};
+        window.resumenesCalificaciones = {};
+        for (let i = 1; i <= 4; i++) {
+            const key = `modulo${i}`;
+            const summary = CharlotteCalificaciones.resumenModulo({
+                estudiante: currentUser, modulo: key, config: configs[key], calificacion: grades[key],
+                actividades: activityList, entregas: submissions, evaluaciones: evaluations,
+                progresoClases, respuestasForos, notasDocente
+            });
+            resumenes[key] = summary;
+            window.resumenesCalificaciones[key] = { resumen: summary, nombre: nombresModulo[key] };
+            for (const [component, suffix] of Object.entries({ actividades: 'Actividades', evaluaciones: 'Evaluaciones', practica: 'Practica', feria: 'Feria' })) {
+                const element = document.getElementById(`${key}${suffix}`);
+                if (element) element.textContent = summary[component].toFixed(1);
+                const fuente = document.getElementById(`${key}Fuente${suffix}`);
+                if (fuente) fuente.innerHTML = CharlotteCalificaciones.etiquetaFuenteHtml(summary.fuentes[component]);
             }
-        });
-
-        const actividadesPorModulo = {};
-        const evaluacionesPorModulo = {};
-
-        entregas.forEach(entrega => {
-            const actividadId = entrega.actividadId || entrega.actividad;
-            const actividad = actividadesById[actividadId];
-            if (!actividad || !actividad.modulo) return;
-            let moduloKey = actividad.modulo;
-            if (typeof moduloKey === 'number') {
-                moduloKey = `modulo${moduloKey}`;
-            } else if (typeof moduloKey === 'string' && !moduloKey.startsWith('modulo')) {
-                moduloKey = `modulo${moduloKey}`;
-            }
-            if (!actividadesPorModulo[moduloKey]) actividadesPorModulo[moduloKey] = { total: 0, count: 0 };
-            actividadesPorModulo[moduloKey].total += parseFloat(entrega.nota ?? entrega.calificacion ?? entrega.puntaje ?? 0);
-            actividadesPorModulo[moduloKey].count++;
-        });
-
-        entregasIA.forEach(entrega => {
-            const actividadId = entrega.actividadId || entrega.actividad;
-            const actividad = actividadesById[actividadId];
-            if (!actividad || !actividad.modulo) return;
-            let moduloKey = actividad.modulo;
-            if (typeof moduloKey === 'number') {
-                moduloKey = `modulo${moduloKey}`;
-            } else if (typeof moduloKey === 'string' && !moduloKey.startsWith('modulo')) {
-                moduloKey = `modulo${moduloKey}`;
-            }
-            if (!actividadesPorModulo[moduloKey]) actividadesPorModulo[moduloKey] = { total: 0, count: 0 };
-            actividadesPorModulo[moduloKey].total += parseFloat(entrega.puntaje ?? 0);
-            actividadesPorModulo[moduloKey].count++;
-        });
-
-        console.log('📥 Entregas manuales calificadas encontradas:', entregas.length);
-        console.log('📥 Entregas interactivas con puntaje encontradas:', entregasIA.length);
-        console.log('🧮 totalActividadesPorModulo:', totalActividadesPorModulo);
-        console.log('🧮 actividadesPorModulo procesado:', actividadesPorModulo);
-
-        Object.keys(totalActividadesPorModulo).forEach(moduloKey => {
-            const datos = actividadesPorModulo[moduloKey];
-            if (!datos || datos.count === 0) {
-                actividadesPorModulo[moduloKey] = 0;
-            } else {
-                const promedio = datos.total / datos.count;
-                actividadesPorModulo[moduloKey] = (promedio / 100) * 1;
-            }
-        });
-
-        console.log('🧮 actividadesPorModulo convertido a escala:', actividadesPorModulo);
-
-        const programaEval = (currentUser.programa || '').toLowerCase();
-
-        const resultadosEvaluacionPorId = new Map();
-        evaluaciones.forEach(resultado => {
-            const evaluacionId = resultado.evaluacionId || resultado.evaluacion_id || resultado.evaluacionInfo?.id;
-            const catalogo = evaluacionId ? evaluacionesCatalogoById.get(evaluacionId) : null;
-            const resultadoEnriquecido = {
-                ...(catalogo || {}),
-                ...(resultado.evaluacionInfo || {}),
-                ...resultado,
-                modulo: resultado.modulo || resultado.moduloId || resultado.evaluacionInfo?.modulo || resultado.evaluacionInfo?.moduloId || catalogo?.modulo || catalogo?.moduloId,
-                titulo: resultado.titulo || resultado.evaluacionInfo?.titulo || catalogo?.titulo
-            };
-            const moduloKey = resolveEvaluacionModuloKey(resultadoEnriquecido, programaEval);
-            if (!moduloKey) {
-                console.warn('Resultado de evaluación sin módulo asignable:', evaluacionId || resultado.id);
-                return;
-            }
-            const key = evaluacionId || resultado.id;
-            const fechaRaw = resultado.fechaRespuesta || resultado.fechaCalificacion || resultado.fechaRegistro || resultado.fecha || resultado.createdAt;
-            const fecha = typeof fechaRaw?.toDate === 'function' ? fechaRaw.toDate().getTime() : (fechaRaw?.seconds ? Number(fechaRaw.seconds) * 1000 : new Date(fechaRaw || 0).getTime());
-            const anterior = resultadosEvaluacionPorId.get(key);
-            if (anterior && Number.isFinite(fecha) && fecha < anterior.fecha) return;
-            const rawScore = resultado.calificacionRecalculada ?? resultado.calificacion ?? resultado.notaFinal ?? resultado.nota ?? 0;
-            resultadosEvaluacionPorId.set(key, { moduloKey, rawScore, fecha: Number.isFinite(fecha) ? fecha : 0 });
-        });
-
-        resultadosEvaluacionPorId.forEach(resultado => {
-            const { moduloKey, rawScore } = resultado;
-            if (!evaluacionesPorModulo[moduloKey]) evaluacionesPorModulo[moduloKey] = { total: 0, count: 0 };
-            const rawNota = Number(rawScore) || 0;
-            const notaEscala2 = rawNota <= 2 ? rawNota : (rawNota / 100) * 2;
-            evaluacionesPorModulo[moduloKey].total += notaEscala2;
-            evaluacionesPorModulo[moduloKey].count++;
-        });
-
-        Object.keys(evaluacionesPorModulo).forEach(moduloKey => {
-            const data = evaluacionesPorModulo[moduloKey];
-            evaluacionesPorModulo[moduloKey] = data.count > 0 ? data.total / data.count : 0;
-        });
-        if (Object.keys(evaluacionesPorModulo).length > 0) {
-            for (let modulo = 1; modulo <= 4; modulo++) {
-                const moduloKey = `modulo${modulo}`;
-                if (evaluacionesPorModulo[moduloKey] === undefined) evaluacionesPorModulo[moduloKey] = 0;
-            }
+            actualizarScoreModulo(i, summary.total);
         }
-
-        window.calificacionesEvaluacionesGuardadas = {};
-
-        const programa = programaEval;
-        let modulos = [];
-
-        if (programa.includes('panaderia') || programa.includes('panadería')) {
-            modulos = [
-                { id: 'modulo1', nombre: 'Panadería' },
-                { id: 'modulo2', nombre: 'Galletaría' },
-                { id: 'modulo3', nombre: 'Pastelería' },
-                { id: 'modulo4', nombre: 'Repostería' }
-            ];
-        } else if (programa.includes('belleza')) {
-            modulos = [
-                { id: 'modulo1', nombre: 'Diseño de Mirada' },
-                { id: 'modulo2', nombre: 'Maquillaje' },
-                { id: 'modulo3', nombre: 'Estilismo' },
-                { id: 'modulo4', nombre: 'Nails Designer' }
-            ];
-        } else {
-            modulos = [
-                { id: 'modulo1', nombre: 'Módulo 1' },
-                { id: 'modulo2', nombre: 'Módulo 2' },
-                { id: 'modulo3', nombre: 'Módulo 3' },
-                { id: 'modulo4', nombre: 'Módulo 4' }
-            ];
+        actualizarTotalFinal();
+        const asistencia = CharlotteCalificaciones.resumenAsistencia(asistencias);
+        const asistenciaEl = document.getElementById('asistenciaResumenCalif');
+        if (asistenciaEl) {
+            asistenciaEl.textContent = asistencia.porcentaje === null
+                ? 'Asistencia: aún no hay registros (no afecta tu nota).'
+                : `Asistencia: ${asistencia.porcentaje}% (${asistencia.presentes} presente(s), ${asistencia.ausentes} ausente(s), ${asistencia.justificadas} justificada(s)). Es informativa y no suma a tu nota.`;
         }
-
-        modulos.forEach(modulo => {
-            const moduloData = modulosCalif[modulo.id] || {};
-            const actividades = (typeof moduloData.actividades === 'number' && moduloData.actividades > 0) ? moduloData.actividades : (actividadesPorModulo[modulo.id] ?? 0);
-            const evaluaciones = evaluacionesPorModulo[modulo.id] ?? moduloData.evaluaciones ?? 0;
-            const practica = moduloData.practica || 0;
-            const feria = moduloData.feria || 0;
-
-            window.calificacionesEvaluacionesGuardadas[modulo.id] = evaluaciones;
-
-            const actividadesEl = document.getElementById(`${modulo.id}Actividades`);
-            const evaluacionesEl = document.getElementById(`${modulo.id}Evaluaciones`);
-            const practicaEl = document.getElementById(`${modulo.id}Practica`);
-            const feriaEl = document.getElementById(`${modulo.id}Feria`);
-
-            if (actividadesEl) actividadesEl.textContent = actividades.toFixed(1);
-            if (evaluacionesEl) evaluacionesEl.textContent = evaluaciones.toFixed(1);
-            if (practicaEl) practicaEl.textContent = practica.toFixed(1);
-            if (feriaEl) feriaEl.textContent = feria.toFixed(1);
-
-            if (modulo.id === 'modulo1') {
-                console.log(`🟢 Render modulo1 -> actividades=${actividades}, evaluaciones=${evaluaciones}, moduloData=`, moduloData);
-            }
+        const avisosEl = [];
+        if (avisos.length) avisosEl.push(`No se pudo cargar ${avisos.join(', ')}; tus notas pueden estar incompletas. Recarga la página o contacta al administrador.`);
+        if (evaluations.some(item => item.calificada !== false && (item.calificacionRecalculada ?? item.calificacion ?? item.notaFinal ?? item.nota) != null && !CharlotteCalificaciones.moduloKey(item.modulo))) {
+            avisosEl.push('Hay evaluaciones calificadas sin módulo asignado. Solicita al administrador que las revise.');
+        }
+        avisosEl.forEach(texto => {
+            const notice = document.createElement('p');
+            notice.textContent = texto;
+            notice.style.color = '#b45309';
+            document.getElementById('gradesContainer').appendChild(notice);
         });
-
+        await loadIndividualActivities(currentUser.email, activityList);
     } catch (error) {
         console.error('Error cargando calificaciones:', error);
-    }
-
-    // Cargar evaluaciones del estudiante para calcular notas adicionales
-    try {
-        await cargarEvaluacionesParaCalificaciones(currentUser.email);
-    } catch (error) {
-        console.error('Error cargando evaluaciones para calificaciones:', error);
-    }
-
-    // Cargar y mostrar actividades individuales calificadas
-    try {
-        await loadIndividualActivities(currentUser.email);
-    } catch (error) {
-        console.error('Error cargando actividades individuales:', error);
+        document.getElementById('gradesContainer').innerHTML = '<p style="color:#b91c1c;">No se pudieron cargar las calificaciones. Intenta nuevamente o contacta al administrador.</p>';
     }
 }
 
-// Función para cargar evaluaciones y calcular notas para la sección de calificaciones
-async function cargarEvaluacionesParaCalificaciones(estudianteEmail) {
-    try {
-        // Si allEvaluaciones ya tiene datos con calificaciones, usarlos directamente
-        if (allEvaluaciones && allEvaluaciones.length > 0 && allEvaluaciones.some(e => e.calificacionRecalculada !== undefined)) {
-            actualizarNotasEvaluacionesPorModulo();
-            return;
-        }
-
-        // Cargar evaluaciones
-        const evaluacionesSnapshot = await getDocs(collection(db, 'evaluaciones'));
-        const evaluaciones = [];
-        evaluacionesSnapshot.forEach(doc => {
-            evaluaciones.push({ id: doc.id, ...doc.data() });
-        });
-
-        // Cargar respuestas del estudiante
-        const respuestasQuery = query(collection(db, 'respuestasEvaluaciones'), where('estudianteId', '==', estudianteEmail));
-        const respuestasSnapshot = await getDocs(respuestasQuery);
-        
-        const respuestasMap = {};
-        respuestasSnapshot.forEach(doc => {
-            const data = doc.data();
-            const clave = `${data.estudianteId}_${data.evaluacionId}`;
-            if (!respuestasMap[clave]) respuestasMap[clave] = [];
-            respuestasMap[clave].push(data);
-        });
-
-        // Calcular calificaciones
-        evaluaciones.forEach(evaluacion => {
-            const clave = `${estudianteEmail}_${evaluacion.id}`;
-            const misRespuestas = respuestasMap[clave] || [];
-            
-            if (misRespuestas.length > 0) {
-                const ultimaRespuesta = misRespuestas[misRespuestas.length - 1];
-                if (ultimaRespuesta.respuestas && evaluacion.preguntas) {
-                    evaluacion.calificacionRecalculada = recalcularCalificacion(ultimaRespuesta.respuestas, evaluacion.preguntas);
-                }
-                // Fallback: usar calificación guardada en Firestore si no se pudo recalcular automáticamente
-                if (evaluacion.calificacionRecalculada === null || evaluacion.calificacionRecalculada === undefined) {
-                    evaluacion.calificacionRecalculada =
-                        ultimaRespuesta.calificacionRecalculada !== null && ultimaRespuesta.calificacionRecalculada !== undefined
-                            ? ultimaRespuesta.calificacionRecalculada
-                            : (ultimaRespuesta.calificacion !== null && ultimaRespuesta.calificacion !== undefined
-                                ? ultimaRespuesta.calificacion
-                                : null);
-                }
-            }
-        });
-
-        // Guardar en allEvaluaciones para que actualizarNotasEvaluacionesPorModulo las use
-        allEvaluaciones = evaluaciones;
-        
-        // Actualizar las notas en la UI
-        actualizarNotasEvaluacionesPorModulo();
-
-    } catch (error) {
-        console.error('Error cargando evaluaciones para calificaciones:', error);
-    }
-}
-
-async function loadIndividualActivities(email) {
+async function loadIndividualActivities(email, catalogo = []) {
     try {
         // Obtener todas las entregas del estudiante (manuales e interactivas)
         const [entregasSnapshot, entregasIASnapshot] = await Promise.all([
@@ -8276,19 +7945,21 @@ async function loadIndividualActivities(email) {
         
         entregasSnapshot.forEach(doc => {
             const data = doc.data();
-            if (data.calificada) {
-                entregasCalificadas.push({ ...data, tipo: 'manual' });
+            const nota = CharlotteCalificaciones.actividadNota(data);
+            if (data.calificada && nota !== null) {
+                entregasCalificadas.push({ ...data, nota, tipo: 'manual' });
             }
         });
         
         entregasIASnapshot.forEach(doc => {
             const data = doc.data();
-            if (data.puntaje !== undefined && data.puntaje !== null) {
+            const nota = CharlotteCalificaciones.actividadNota(data);
+            if (nota !== null) {
                 entregasCalificadas.push({ 
                     ...data, 
                     tipo: 'interactiva',
                     calificada: true,
-                    nota: data.puntaje,
+                    nota,
                     fechaCalificacion: data.fecha
                 });
             }
@@ -8314,7 +7985,6 @@ async function loadIndividualActivities(email) {
                                 <th style="padding: 1rem; text-align: left; border-bottom: 2px solid #e2e8f0; font-weight: 600; color: #1e3a8a;">Actividad</th>
                                 <th style="padding: 1rem; text-align: center; border-bottom: 2px solid #e2e8f0; font-weight: 600; color: #1e3a8a;">Tipo</th>
                                 <th style="padding: 1rem; text-align: center; border-bottom: 2px solid #e2e8f0; font-weight: 600; color: #1e3a8a;">Nota (0-100)</th>
-                                <th style="padding: 1rem; text-align: center; border-bottom: 2px solid #e2e8f0; font-weight: 600; color: #1e3a8a;">Nota Escala (0-5)</th>
                                 <th style="padding: 1rem; text-align: left; border-bottom: 2px solid #e2e8f0; font-weight: 600; color: #1e3a8a;">Comentario</th>
                                 <th style="padding: 1rem; text-align: center; border-bottom: 2px solid #e2e8f0; font-weight: 600; color: #1e3a8a;">Fecha</th>
                             </tr>
@@ -8323,14 +7993,14 @@ async function loadIndividualActivities(email) {
         `;
 
         entregasCalificadas.forEach(entrega => {
-            const notaEscala = (entrega.nota / 100) * 5;
+            const actividad = catalogo.find(item => item.id === (entrega.actividadId || entrega.actividad) && item.tipoCalificacion === entrega.tipo);
             const tipoIcon = entrega.tipo === 'interactiva' ? '🤖 IA' : '📝 Manual';
             const tipoColor = entrega.tipo === 'interactiva' ? '#8b5cf6' : '#6366f1';
             
             html += `
                             <tr>
                                 <td style="padding: 0.75rem; border-bottom: 1px solid #e2e8f0;">
-                                    <strong>${entrega.actividadTitulo || entrega.titulo || 'Actividad'}</strong>
+                                    <strong>${entrega.actividadTitulo || entrega.titulo || actividad?.titulo || 'Actividad'}</strong>
                                 </td>
                                 <td style="padding: 0.75rem; text-align: center; border-bottom: 1px solid #e2e8f0;">
                                     <span style="background: ${tipoColor}; color: white; padding: 4px 12px; border-radius: 20px; font-size: 0.75rem; font-weight: 600;">
@@ -8341,8 +8011,8 @@ async function loadIndividualActivities(email) {
                                     <strong style="color: ${entrega.nota >= 70 ? '#10b981' : '#ef4444'};">
                                         ${entrega.nota}/100
                                     </strong>
+                                    ${entrega.requiereRevision ? '<br><small>Pendiente de revisión docente</small>' : ''}
                                 </td>
-                                <td style="padding: 0.75rem; text-align: center; border-bottom: 1px solid #e2e8f0;">${notaEscala.toFixed(1)}/5</td>
                                 <td style="padding: 0.75rem; border-bottom: 1px solid #e2e8f0;">${entrega.comentario || entrega.detalles ? 'Ver detalles' : '-'}</td>
                                 <td style="padding: 0.75rem; text-align: center; border-bottom: 1px solid #e2e8f0;">${entrega.fechaCalificacion ? new Date(entrega.fechaCalificacion).toLocaleDateString() : (entrega.fecha ? new Date(entrega.fecha).toLocaleDateString() : '-')}</td>
                             </tr>
