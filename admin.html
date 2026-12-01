@@ -4816,6 +4816,72 @@
 
         window.esEstudiante = esEstudiante;
 
+        function getDashboardUserKey(user) {
+            return (user.email || user.firebaseUID || user.uid || user.id || '')
+                .toString().trim().toLowerCase();
+        }
+
+        function buildDashboardUserMetrics(users, now = Date.now()) {
+            const activeUsers = users.filter(user => {
+                if (!esEstudiante(user)) return false;
+                const status = (user.status || '').toString().trim().toLowerCase();
+                const role = (user.role || user.rol || '').toString().trim().toLowerCase();
+                if (['graduado', 'retirado', 'inactive', 'inactivo'].includes(status)) return false;
+                return ['cursando', 'active', 'activo', 'approved', 'aprobado'].includes(status)
+                    || ['student', 'estudiante', 'user'].includes(role);
+            });
+
+            const uniqueUsers = {};
+            activeUsers.forEach(user => {
+                const key = getDashboardUserKey(user);
+                if (!key) return;
+                const previous = uniqueUsers[key];
+                if (!previous || new Date(user.approvedAt || user.updatedAt || 0).getTime() >= new Date(previous.approvedAt || previous.updatedAt || 0).getTime()) {
+                    uniqueUsers[key] = user;
+                }
+            });
+
+            const usersByProgram = {};
+            const usersBySede = {};
+            const cutoff = now - (30 * 24 * 60 * 60 * 1000);
+            let recentUsers = 0;
+
+            Object.values(uniqueUsers).forEach(user => {
+                const programa = (user.programa || 'Sin programa').toString();
+                const sede = (user.sede || 'Sin sede').toString();
+                usersByProgram[programa] = (usersByProgram[programa] || 0) + 1;
+                usersBySede[sede] = (usersBySede[sede] || 0) + 1;
+
+                const approvedTime = new Date(user.approvedAt || user.registeredDate || user.createdAt || 0).getTime();
+                if (approvedTime >= cutoff && approvedTime <= now) recentUsers++;
+            });
+
+            return {
+                totalUsers: Object.keys(uniqueUsers).length,
+                recentUsers,
+                usersByProgram,
+                usersBySede
+            };
+        }
+
+        function calculateDashboardEvaluationCompletion(respuestasEvaluaciones, evaluacionesCount, usersCount) {
+            const respondents = new Set();
+            const completedPairs = new Set();
+
+            respuestasEvaluaciones.forEach(doc => {
+                const respuesta = doc.data();
+                if (!respuesta || !respuesta.evaluacionId) return;
+                const studentKey = respuesta.estudianteId || respuesta.email || respuesta.nombre;
+                if (studentKey) respondents.add(studentKey.toString().toLowerCase());
+                const pairKey = `${respuesta.evaluacionId}::${studentKey || doc.id}`;
+                completedPairs.add(pairKey);
+            });
+
+            const possibleAttempts = Math.max(evaluacionesCount * usersCount, 0);
+            if (possibleAttempts === 0) return 0;
+            return Math.min(100, Math.round((completedPairs.size / possibleAttempts) * 100));
+        }
+
         // Función de notificación global
         function showNotification(message, type = 'info') {
             // Eliminar notificación anterior si existe
@@ -5151,12 +5217,18 @@
 
                 <!-- Distribución por Programa -->
                 <div class="stats-section" style="margin-top: 40px;">
-                    <h3 style="color: #0a2463; margin-bottom: 24px; font-size: 24px; font-weight: 700; display: flex; align-items: center; gap: 12px;">
-                        <div style="width: 48px; height: 48px; background: rgba(62, 146, 204, 0.1); border-radius: 12px; display: flex; align-items: center; justify-content: center;">
-                            <i class="fas fa-chart-pie" style="color: #3e92cc; font-size: 20px;"></i>
-                        </div>
-                        Distribución por Programa
-                    </h3>
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:24px;flex-wrap:wrap;">
+                        <h3 style="color: #0a2463; margin: 0; font-size: 24px; font-weight: 700; display: flex; align-items: center; gap: 12px;">
+                            <div style="width: 48px; height: 48px; background: rgba(62, 146, 204, 0.1); border-radius: 12px; display: flex; align-items: center; justify-content: center;">
+                                <i class="fas fa-chart-pie" style="color: #3e92cc; font-size: 20px;"></i>
+                            </div>
+                            Distribución por Programa
+                        </h3>
+                        <button id="dashboardRefreshBtn" type="button" class="btn-primary" onclick="refreshDashboardStats()" style="border:none;padding:10px 16px;border-radius:10px;font-weight:700;">
+                            <i class="fas fa-sync-alt"></i> Actualizar datos
+                        </button>
+                        <span id="dashboardLastUpdated" style="color:#64748b;font-size:12px;"></span>
+                    </div>
                     <div class="program-distribution" id="program-distribution">
                         <div class="empty-state" style="text-align: center; padding: 60px 20px; color: #94a3b8;">
                             <i class="fas fa-chart-pie" style="font-size: 48px; margin-bottom: 16px; display: block; opacity: 0.5;"></i>
@@ -12242,6 +12314,7 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
         let statsCache = null;
         let statsCacheTime = 0;
         const STATS_CACHE_DURATION = 30000; // 30 segundos de caché
+        let dashboardLoadPromise = null;
         
         async function loadDashboardStats(forceReload = false) {
             // Evitar cargas duplicadas simultáneas
@@ -12250,107 +12323,68 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                 applyStatsToUI(statsCache);
                 return;
             }
+
+            if (dashboardLoadPromise && !forceReload) {
+                return dashboardLoadPromise;
+            }
             
             dashboardLoaded = true;
-            console.log('Loading dashboard stats');
-            console.log('db:', db);
-            console.log('window.db:', window.db);
-            console.log('getDocs:', getDocs);
-            console.log('collection:', collection);
-            
-            try {
-                // Cargar cada colección individualmente para mejor debug
-                console.log('Cargando content...');
-                const videosSnapshot = await getDocs(collection(db, 'content'));
-                console.log('content cargado:', videosSnapshot.size);
-                
-                console.log('Cargando classes...');
-                const clasesSnapshot = await getDocs(collection(db, 'classes'));
-                console.log('classes cargado:', clasesSnapshot.size);
-                
-                console.log('Cargando activities...');
-                const actividadesSnapshot = await getDocs(collection(db, 'activities'));
-                console.log('activities cargado:', actividadesSnapshot.size);
-                
-                console.log('Cargando materials...');
-                const materialesSnapshot = await getDocs(collection(db, 'materials'));
-                console.log('materials cargado:', materialesSnapshot.size);
-                
-                console.log('Cargando entregas...');
-                const entregasSnapshot = await getDocs(collection(db, 'entregas'));
-                console.log('entregas cargado:', entregasSnapshot.size);
-                
-                console.log('Cargando respuestas...');
-                const respuestasSnapshot = await getDocs(collection(db, 'respuestas'));
-                console.log('respuestas cargado:', respuestasSnapshot.size);
-                
-                console.log('Cargando respuestasEvaluaciones...');
-                const respuestasEvaluacionesSnapshot = await getDocs(collection(db, 'respuestasEvaluaciones'));
-                console.log('respuestasEvaluaciones cargado:', respuestasEvaluacionesSnapshot.size);
-                
-                console.log('Cargando users...');
-                const usuariosSnapshot = await getDocs(collection(db, 'users'));
-                console.log('users cargado:', usuariosSnapshot.size);
-                
-                const usuariosFiltrados = usuariosSnapshot.docs
-                    .map(doc => ({ id: doc.id, ...doc.data() }))
-                    .filter(esEstudiante);
+            const refreshButton = document.getElementById('dashboardRefreshBtn');
+            if (refreshButton) {
+                refreshButton.disabled = true;
+                refreshButton.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Actualizando...';
+            }
 
-                console.log('users filtrados como estudiantes:', usuariosFiltrados.length);
-                
-                console.log('Cargando cuestionarios...');
-                const cuestionariosSnapshot = await getDocs(collection(db, 'cuestionarios'));
-                console.log('cuestionarios cargado:', cuestionariosSnapshot.size);
-                
-                console.log('Cargando evaluaciones...');
-                const evaluacionesSnapshot = await getDocs(collection(db, 'evaluaciones'));
-                console.log('evaluaciones cargado:', evaluacionesSnapshot.size);
-                
-                console.log('All stats loaded individually');
+            dashboardLoadPromise = (async () => {
+                try {
+                    const [
+                        videosSnapshot,
+                        clasesSnapshot,
+                        actividadesSnapshot,
+                        actividadesIASnapshot,
+                        materialesSnapshot,
+                        entregasSnapshot,
+                        entregasIASnapshot,
+                        respuestasSnapshot,
+                        respuestasEvaluacionesSnapshot,
+                        usuariosSnapshot,
+                        cuestionariosSnapshot,
+                        evaluacionesSnapshot
+                    ] = await Promise.all([
+                        getDocs(collection(db, 'content')),
+                        getDocs(collection(db, 'classes')),
+                        getDocs(collection(db, 'activities')),
+                        getDocs(collection(db, 'actividades_interactivas')),
+                        getDocs(collection(db, 'materials')),
+                        getDocs(collection(db, 'entregas')),
+                        getDocs(collection(db, 'entregas_interactivas')),
+                        getDocs(collection(db, 'respuestas')),
+                        getDocs(collection(db, 'respuestasEvaluaciones')),
+                        getDocs(collection(db, 'users')),
+                        getDocs(collection(db, 'cuestionarios')),
+                        getDocs(collection(db, 'evaluaciones'))
+                    ]);
                 
                 // Procesar usuarios con más detalle
-                let activeUsers = usuariosSnapshot.docs
-                    .map(doc => ({ id: doc.id, ...doc.data() }))
-                    .filter(user => user.status === 'cursando' || user.status === 'active');
-
-                const uniqueUsers = {};
-                activeUsers.forEach(user => {
-                    const email = user.email;
-                    if (!uniqueUsers[email] || new Date(user.approvedAt || 0) > new Date(uniqueUsers[email].approvedAt || 0)) {
-                        uniqueUsers[email] = user;
-                    }
-                });
-
-                // Calcular métricas avanzadas
-                const totalUsers = Object.keys(uniqueUsers).length;
-                const usersByProgram = {};
-                const usersBySede = {};
-                const recentUsers = activeUsers.filter(user =>
-                    user.approvedAt && (Date.now() - new Date(user.approvedAt).getTime()) < (30 * 24 * 60 * 60 * 1000) // Últimos 30 días
-                );
-
-                Object.values(uniqueUsers).forEach(user => {
-                    // Por programa
-                    const programa = user.programa || 'Sin programa';
-                    usersByProgram[programa] = (usersByProgram[programa] || 0) + 1;
-
-                    // Por sede
-                    const sede = user.sede || 'Sin sede';
-                    usersBySede[sede] = (usersBySede[sede] || 0) + 1;
-                });
+                const dashboardUsers = usuariosSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                const userMetrics = buildDashboardUserMetrics(dashboardUsers);
+                const totalUsers = userMetrics.totalUsers;
+                const usersByProgram = userMetrics.usersByProgram;
+                const usersBySede = userMetrics.usersBySede;
+                const recentUsers = { length: userMetrics.recentUsers };
 
                 // Calcular engagement (entregas por usuario)
-                const engagementRate = entregasSnapshot.size > 0 ? Math.round((entregasSnapshot.size / totalUsers) * 100) / 100 : 0;
+                const totalEntregas = entregasSnapshot.size + entregasIASnapshot.size;
+                const engagementRate = totalUsers > 0
+                    ? Math.round((totalEntregas / totalUsers) * 100) / 100
+                    : 0;
 
-                // Calcular completitud de evaluaciones
-                let totalEvaluacionesCompletadas = 0;
-                respuestasSnapshot.forEach(doc => {
-                    const respuesta = doc.data();
-                    if (respuesta.completedAt) totalEvaluacionesCompletadas++;
-                });
-
-                const evaluacionesCompletionRate = evaluacionesSnapshot.size > 0 ?
-                    Math.round((totalEvaluacionesCompletadas / evaluacionesSnapshot.size) * 100) : 0;
+                // Calcular completitud sobre respuestas únicas de evaluación
+                const evaluacionesCompletionRate = calculateDashboardEvaluationCompletion(
+                    respuestasEvaluacionesSnapshot,
+                    evaluacionesSnapshot.size,
+                    totalUsers
+                );
 
                 // Calcular evaluaciones activas
                 let evaluacionesActivas = 0;
@@ -12477,9 +12511,9 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                 statsCache = {
                     videos: videosSnapshot.size,
                     clases: clasesSnapshot.size,
-                    actividades: actividadesSnapshot.size,
+                    actividades: actividadesSnapshot.size + actividadesIASnapshot.size,
                     materiales: materialesSnapshot.size,
-                    entregas: entregasSnapshot.size,
+                    entregas: totalEntregas,
                     usuarios: totalUsers,
                     cuestionarios: cuestionariosSnapshot.size,
                     evaluaciones: evaluacionesSnapshot.size,
@@ -12495,42 +12529,62 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
                 statsCacheTime = Date.now();
                 
                 applyStatsToUI(statsCache);
-            } catch (error) {
-                console.error('Error loading stats:', error);
-                console.error('Error code:', error.code);
-                console.error('Error message:', error.message);
-                console.error('Error details:', error.stack);
-                dashboardLoaded = false;
-                alert('Error al cargar estadísticas: ' + error.message + '. Por favor revisa la consola para más detalles.');
-            }
+                } catch (error) {
+                    console.error('Error loading stats:', error);
+                    dashboardLoaded = false;
+                    showNotification('No se pudieron actualizar las estadísticas.', 'error');
+                    const lastUpdated = document.getElementById('dashboardLastUpdated');
+                    if (lastUpdated) lastUpdated.textContent = 'Error al actualizar';
+                } finally {
+                    dashboardLoadPromise = null;
+                    if (refreshButton) {
+                        refreshButton.disabled = false;
+                        refreshButton.innerHTML = '<i class="fas fa-sync-alt"></i> Actualizar datos';
+                    }
+                }
+            })();
         }
+
+        async function refreshDashboardStats() {
+            await loadDashboardStats(true);
+        }
+        window.refreshDashboardStats = refreshDashboardStats;
         
         function applyStatsToUI(stats) {
-            document.getElementById('stat-videos').textContent = stats.videos;
-            document.getElementById('stat-clases').textContent = stats.clases;
-            document.getElementById('stat-actividades').textContent = stats.actividades;
-            document.getElementById('stat-materiales').textContent = stats.materiales;
-            document.getElementById('stat-entregas').textContent = stats.entregas;
-            document.getElementById('stat-usuarios').textContent = stats.usuarios;
-            document.getElementById('stat-cuestionarios').textContent = stats.cuestionarios;
-            document.getElementById('stat-evaluaciones').textContent = stats.evaluaciones;
+            const setText = (id, value) => {
+                const element = document.getElementById(id);
+                if (element) element.textContent = value;
+            };
+
+            setText('stat-videos', stats.videos);
+            setText('stat-clases', stats.clases);
+            setText('stat-actividades', stats.actividades);
+            setText('stat-materiales', stats.materiales);
+            setText('stat-entregas', stats.entregas);
+            setText('stat-usuarios', stats.usuarios);
+            setText('stat-cuestionarios', stats.cuestionarios);
+            setText('stat-evaluaciones', stats.evaluaciones);
             
             // Actualizar tarjetas rápidas de evaluaciones
-            document.getElementById('totalEvaluaciones').textContent = stats.evaluaciones || 0;
-            document.getElementById('evaluacionesActivas').textContent = stats.evaluacionesActivas || 0;
-            document.getElementById('promedioCalificacionesEvaluaciones').textContent = `${stats.promedioGeneralEvaluaciones || 0}%`;
-            console.log('📊 applyStatsToUI - SET promedioCalificacionesEvaluaciones:', stats.promedioGeneralEvaluaciones);
+            setText('totalEvaluaciones', stats.evaluaciones || 0);
+            setText('evaluacionesActivas', stats.evaluacionesActivas || 0);
+            setText('promedioCalificacionesEvaluaciones', `${stats.promedioGeneralEvaluaciones || 0}%`);
             
             // Actualizar tarjetas de cuestionarios
-            document.getElementById('totalCuestionarios').textContent = stats.cuestionarios || 0;
-            document.getElementById('totalCuestionariosBadge').textContent = stats.cuestionarios || 0;
-            document.getElementById('totalRespuestasCuest').textContent = stats.usuarios || 0; // Usuarios como aproximación de respuestas
-            document.getElementById('promedioCalificacionesCuest').textContent = `${stats.promedioGeneralEvaluaciones || 0}%`; // Usar mismo promedio por ahora
+            setText('totalCuestionarios', stats.cuestionarios || 0);
+            setText('totalCuestionariosBadge', stats.cuestionarios || 0);
+            setText('totalRespuestasCuest', stats.usuarios || 0);
+            setText('promedioCalificacionesCuest', `${stats.promedioGeneralEvaluaciones || 0}%`);
             
             // Aplicar métricas avanzadas
-            document.getElementById('stat-usuarios-recientes').textContent = stats.usuariosRecientes || 0;
-            document.getElementById('stat-engagement-rate').textContent = stats.engagementRate || 0;
-            document.getElementById('stat-completion-rate').textContent = `${stats.evaluacionesCompletionRate || 0}%`;
+            setText('stat-usuarios-recientes', stats.usuariosRecientes || 0);
+            setText('stat-engagement-rate', stats.engagementRate || 0);
+            setText('stat-completion-rate', `${stats.evaluacionesCompletionRate || 0}%`);
+
+            const lastUpdated = document.getElementById('dashboardLastUpdated');
+            if (lastUpdated) {
+                lastUpdated.textContent = `Actualizado ${new Date().toLocaleTimeString('es-EC', { hour: '2-digit', minute: '2-digit' })}`;
+            }
             
             // Mostrar distribución por programa
             renderProgramDistribution(stats.usersByProgram || {});
@@ -12555,11 +12609,12 @@ O cualquier estructura que necesites para tu clase..." style="min-height: 250px;
             programs.forEach(([program, count]) => {
                 const percentage = Math.round((count / totalUsers) * 100);
                 const colorClass = getProgramColor(program);
+                const safeProgram = escapeProjectText(program);
                 
                 html += `
                     <div class="program-item">
                         <div class="program-info">
-                            <span class="program-name">${program}</span>
+                            <span class="program-name">${safeProgram}</span>
                             <span class="program-count">${count} estudiantes</span>
                         </div>
                         <div class="program-bar">
