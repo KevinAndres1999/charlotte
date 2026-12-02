@@ -743,6 +743,11 @@ async function _crearPeer(socketId, isInitiator) {
   const estado = { polite: cede, creandoOferta: false, ignorarOferta: false, aplicandoRespuesta: false, cortes: cede, intentosIce: 0 };
   _negociacion.set(socketId, estado);
 
+  pc.onnegotiationneeded = () => {
+    if (!isInitiator && !pc.remoteDescription) return;
+    crearOfertaLocal(socketId, pc, estado);
+  };
+
   // Agregar pistas locales; si falta cámara o micrófono, igual se reciben los del otro participante
   const audio = localStream ? localStream.getAudioTracks()[0] : null;
   const video = pistaDeVideoSaliente();
@@ -771,19 +776,6 @@ async function _crearPeer(socketId, isInitiator) {
   };
 
   // Quien entra envía la primera oferta; después cualquiera puede renegociar (pantalla, reinicio de ICE)
-  pc.onnegotiationneeded = async () => {
-    if (!isInitiator && !pc.remoteDescription) return;
-    try {
-      estado.creandoOferta = true;
-      await pc.setLocalDescription();
-      socket.emit('offer', { to: socketId, offer: pc.localDescription.toJSON() });
-    } catch (err) {
-      console.warn('No se pudo crear la oferta para', socketId, err);
-    } finally {
-      estado.creandoOferta = false;
-    }
-  };
-
   // Recuperación ante caídas de red: se reinicia ICE antes de dar por perdida la conexión
   let temporizadorCaida = null;
   const recuperar = () => {
@@ -817,7 +809,31 @@ async function _crearPeer(socketId, isInitiator) {
     }
   };
 
+  // No depender de que todos los navegadores emitan negotiationneeded después de addTrack.
+  // El participante que ya estaba inicia; si más tarde ambos entran a la vez, la política
+  // de colisión evita que dos ofertas contradictorias queden pendientes.
+  if (isInitiator) await crearOfertaLocal(socketId, pc, estado);
+
   return pc;
+}
+
+async function crearOfertaLocal(socketId, pc, estado) {
+  if (estado.creandoOferta || pc.signalingState !== 'stable' || pc.connectionState === 'closed') return;
+  try {
+    estado.creandoOferta = true;
+    const oferta = await pc.createOffer();
+    await pc.setLocalDescription(oferta);
+    socket.emit('offer', {
+      to: socketId,
+      offer: pc.localDescription && typeof pc.localDescription.toJSON === 'function'
+        ? pc.localDescription.toJSON()
+        : pc.localDescription
+    });
+  } catch (err) {
+    console.warn('No se pudo crear la oferta para', socketId, err);
+  } finally {
+    estado.creandoOferta = false;
+  }
 }
 
 function removePeerConnection(socketId) {

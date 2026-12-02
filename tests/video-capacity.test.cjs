@@ -67,3 +67,49 @@ test('la capacidad visible y la del gestor coinciden en treinta personas', () =>
     assert.match(student, /maxParticipants \|\| 30/);
     assert.match(source, /maxParticipants \|\| 30/);
 });
+
+test('el iniciador negocia explícitamente y el receptor espera la oferta', () => {
+    const startPeer = source.indexOf('async function _crearPeer(');
+    const endPeer = source.indexOf('function removePeerConnection(', startPeer);
+    assert.ok(startPeer >= 0 && endPeer > startPeer);
+    const peerCode = source.slice(startPeer, endPeer);
+    const emitted = [];
+    class FakePeer {
+        constructor() {
+            this.signalingState = 'stable';
+            this.connectionState = 'new';
+            this.remoteDescription = null;
+            this.localDescription = null;
+            this.senders = [];
+        }
+        addTrack(track) { this.senders.push({ track, getParameters: () => ({ encodings: [{}] }), setParameters: async () => {} }); }
+        addTransceiver() {}
+        getSenders() { return this.senders; }
+        getTransceivers() { return []; }
+        async createOffer() { return { type: 'offer', sdp: 'fake' }; }
+        async setLocalDescription(offer) { this.localDescription = { ...offer, toJSON: () => offer }; this.signalingState = 'have-local-offer'; }
+    }
+    const context = {
+        waitForLocalStream: async () => {},
+        RTCPeerConnection: FakePeer,
+        ICE_SERVERS: {},
+        peerConnections: new Map(), _negociacion: new Map(),
+        localStream: { getAudioTracks: () => [{}], getVideoTracks: () => [{}] },
+        pistaDeVideoSaliente: () => ({}),
+        ajustarBitrateEmisor: async () => {}, socket: {
+            id: 'docente', emit: (name, data) => emitted.push([name, data])
+        },
+        removePeerConnection() {}, showNotification() {}, participants: new Map([['alumno', {}]]),
+        _qualityInterval: null, _startQualityMonitoring() {},
+        _candidatosPendientes: new Map(), _pantallasCompartidas: new Set(),
+        _antesDePantalla: null, _pinPendiente: null, isScreenSharing: false
+    };
+    vm.runInNewContext(peerCode, context);
+    return context._crearPeer('docente-alumno', true).then(async pc => {
+        assert.equal(emitted.filter(([name]) => name === 'offer').length, 1);
+        assert.equal(pc.localDescription.sdp, 'fake');
+        emitted.length = 0;
+        await context._crearPeer('docente-alumno-2', false);
+        assert.equal(emitted.filter(([name]) => name === 'offer').length, 0);
+    });
+});
