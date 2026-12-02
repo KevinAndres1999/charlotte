@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { injectMetaPixel } = require('./meta-pixel.js');
 
 const root = path.resolve(__dirname, '..');
 const destination = path.join(root, 'dist');
@@ -62,6 +63,10 @@ fs.writeFileSync(marker, 'Generated static site\n');
 for (const [relative, source] of files) {
     const target = path.join(destination, relative);
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.copyFileSync(source, target);
+    if (path.extname(relative).toLowerCase() === '.html') {
+        fs.writeFileSync(target, injectMetaPixel(relative, fs.readFileSync(source, 'utf8')));
+    } else {
+        fs.copyFileSync(source, target);
+    }
 }
 console.log(`Sitio público preparado: ${files.size} archivos.`);
