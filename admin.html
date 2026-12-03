@@ -35,7 +35,7 @@
         const app = firebase.initializeApp(firebaseConfig);
         window.db = firebase.firestore();
         window.db.settings({
-            experimentalForceLongPolling: true,
+            experimentalAutoDetectLongPolling: true,
             useFetchStreams: false,
             merge: true
         });
@@ -11506,21 +11506,23 @@ Ejemplo:
         // Verificar que Firebase Auth tenga sesión activa (si es posible)
         // Para admins legados, permite acceso si tiene sesión de Firestore válida
         let firebaseAuthReady = false;
-        window.auth.onAuthStateChanged(function(firebaseUser) {
-            firebaseAuthReady = true;
-            if (!firebaseUser) {
-                console.warn('⚠️ Usuario no autenticado en Firebase Auth. Puede ser admin legado.');
-                // NO redirigir inmediatamente - permitir acceso si tiene sesión Firestore válida
-                console.log('Sesión Firestore válida para:', currentUser?.email);
-                // Solo redirigir si además tampoco hay sesión de Firestore
-                if (!currentUser) {
-                    sessionStorage.clear();
-                    window.location.href = 'login.html';
+        if (window.auth && typeof window.auth.onAuthStateChanged === 'function') {
+            window.auth.onAuthStateChanged(function(firebaseUser) {
+                firebaseAuthReady = true;
+                if (!firebaseUser) {
+                    console.warn('⚠️ Usuario no autenticado en Firebase Auth. Puede ser admin legado.');
+                    console.log('Sesión Firestore válida para:', currentUser?.email);
+                    if (!currentUser) {
+                        sessionStorage.clear();
+                        window.location.href = 'login.html';
+                    }
+                } else {
+                    console.log('✅ Usuario autenticado en Firebase Auth:', firebaseUser.email);
                 }
-            } else {
-                console.log('✅ Usuario autenticado en Firebase Auth:', firebaseUser.email);
-            }
-        });
+            });
+        } else {
+            console.error('Firebase Auth no está disponible; se conserva la sesión administrativa validada.');
+        }
         
         // Flag para evitar cargas duplicadas (ya declaradas globalmente)
         // let dashboardLoaded = false;
