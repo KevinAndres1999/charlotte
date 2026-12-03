@@ -81,6 +81,7 @@ test('la gestión premium conserva búsqueda, filtros y acciones de cada activid
 test('la gestión de evaluaciones espera Firestore y usa un transporte resiliente', () => {
     assert.match(source, /experimentalForceLongPolling: true/);
     assert.match(source, /useFetchStreams: false/);
+    assert.match(source, /merge: true/);
     assert.match(source, /await aplicarFiltrosEvaluaciones\(\)/);
     assert.match(source, /await actualizarEstadisticasEvaluaciones\(\)/);
     assert.match(source, /onclick="loadEvaluacionesManager\(\)"/);
