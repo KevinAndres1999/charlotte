@@ -216,16 +216,56 @@
                 }
             });
 
+            const estudiantes = new Map();
+            filtradas.forEach(respuesta => {
+                const clave = (respuesta.estudianteId || '').toString().toLowerCase();
+                if (!clave) return;
+                if (!estudiantes.has(clave)) {
+                    estudiantes.set(clave, {
+                        estudianteId: respuesta.estudianteId,
+                        estudianteNombre: respuesta.estudianteNombre,
+                        estudiantePrograma: respuesta.estudiantePrograma,
+                        estudianteSede: respuesta.estudianteSede,
+                        estudianteHorario: respuesta.estudianteHorario,
+                        actividades: []
+                    });
+                }
+                estudiantes.get(clave).actividades.push(respuesta);
+            });
+            let agrupados = [...estudiantes.values()].map(estudiante => {
+                const calificadas = estudiante.actividades
+                    .map(item => item.calificacionNorm)
+                    .filter(nota => nota !== null && nota !== undefined);
+                return {
+                    ...estudiante,
+                    promedio: calificadas.length
+                        ? Math.round(calificadas.reduce((suma, nota) => suma + nota, 0) / calificadas.length)
+                        : null,
+                    ultimaFecha: estudiante.actividades.reduce((ultima, item) =>
+                        Math.max(ultima, Number(new Date(item.fechaNorm || 0))), 0)
+                };
+            });
+            agrupados.sort((a, b) => {
+                switch (orden) {
+                    case 'fecha-asc': return a.ultimaFecha - b.ultimaFecha;
+                    case 'fecha-desc': return b.ultimaFecha - a.ultimaFecha;
+                    case 'calificacion-asc': return (a.promedio ?? -1) - (b.promedio ?? -1);
+                    case 'calificacion-desc': return (b.promedio ?? -1) - (a.promedio ?? -1);
+                    case 'nombre-desc': return b.estudianteNombre.localeCompare(a.estudianteNombre);
+                    default: return a.estudianteNombre.localeCompare(b.estudianteNombre);
+                }
+            });
+
             const totalEl = document.getElementById('totalRespuestasActividades');
             const promEl = document.getElementById('promedioGeneralActividades');
-            if (totalEl) totalEl.textContent = filtradas.length;
+            if (totalEl) totalEl.textContent = agrupados.length;
             const calificaciones = filtradas.filter(r => r.calificacionNorm !== undefined && r.calificacionNorm !== null);
             const promedio = calificaciones.length > 0
                 ? Math.round(calificaciones.reduce((sum, r) => sum + (r.calificacionNorm || 0), 0) / calificaciones.length)
                 : 0;
             if (promEl) promEl.textContent = promedio + '%';
 
-            if (filtradas.length === 0) {
+            if (agrupados.length === 0) {
                 container.innerHTML = `
                     <div style="text-align: center; padding: 3rem; color: #64748b;">
                         <i class="fas fa-inbox" style="font-size: 3rem; color: #cbd5e1;"></i>
@@ -248,12 +288,12 @@
                         </tr>
                     </thead>
                     <tbody>
-                        ${filtradas.map((r, index) => {
-                            const notaFinal = r.calificacionNorm !== null && r.calificacionNorm !== undefined ? r.calificacionNorm : 0;
+                        ${agrupados.map((grupo, index) => {
+                            const idGrupo = `resultado-estudiante-${index}`;
+                            const notaFinal = grupo.promedio ?? 0;
                             const calificacionColor = notaFinal >= 70 ? '#10b981' : notaFinal >= 50 ? '#f59e0b' : '#ef4444';
-                            const estado = r.estado || (r.calificacionNorm !== undefined && r.calificacionNorm !== null ? 'Calificada' : 'Pendiente');
-                            const fechaFormateada = r.fechaNorm
-                                ? new Date(r.fechaNorm).toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+                            const fechaFormateada = grupo.ultimaFecha
+                                ? new Date(grupo.ultimaFecha).toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
                                 : 'Sin fecha';
 
                             return `
@@ -261,27 +301,28 @@
                                     <td style="padding: 1rem;">
                                         <div style="display: flex; align-items: center; gap: 0.75rem;">
                                             <div style="width: 40px; height: 40px; background: #10b981; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: white; font-weight: bold;">
-                                                ${(r.estudianteNombre || 'E').charAt(0).toUpperCase()}
+                                                ${(grupo.estudianteNombre || 'E').charAt(0).toUpperCase()}
                                             </div>
                                             <div>
-                                                <div style="font-weight: 600; color: #1e3a8a;">${r.estudianteNombre}</div>
-                                                <div style="font-size: 0.8rem; color: #64748b;">${r.estudianteId}</div>
-                                                <div style="font-size: 0.75rem; color: #94a3b8;">${r.estudianteSede} • ${r.estudianteHorario}</div>
+                                                <div style="font-weight: 600; color: #1e3a8a;">${grupo.estudianteNombre}</div>
+                                                <div style="font-size: 0.8rem; color: #64748b;">${grupo.estudianteId}</div>
+                                                <div style="font-size: 0.75rem; color: #94a3b8;">${grupo.estudianteSede || 'Sin sede'} • ${grupo.estudianteHorario || 'Sin horario'}</div>
                                             </div>
                                         </div>
                                     </td>
                                     <td style="padding: 1rem;">
-                                        <div style="font-weight: 500; color: #374151;">${r.actividadTitulo}</div>
+                                        <div style="font-weight: 700; color: #374151;">${grupo.actividades.length} actividad${grupo.actividades.length === 1 ? '' : 'es'}</div>
+                                        <div style="font-size:.8rem;color:#64748b;">${grupo.actividades.slice(0, 2).map(r => r.actividadTitulo).join(' · ')}${grupo.actividades.length > 2 ? '…' : ''}</div>
                                     </td>
                                     <td style="padding: 1rem; text-align: center;">
-                                        <span style="background: ${r.actividadPrograma.includes('Belleza') ? '#fce7f3' : '#fef3c7'}; color: ${r.actividadPrograma.includes('Belleza') ? '#be185d' : '#92400e'}; padding: 0.25rem 0.75rem; border-radius: 20px; font-size: 0.8rem; font-weight: 500;">
-                                            ${r.actividadPrograma}
+                                        <span style="background: ${grupo.estudiantePrograma.includes('Belleza') ? '#fce7f3' : '#fef3c7'}; color: ${grupo.estudiantePrograma.includes('Belleza') ? '#be185d' : '#92400e'}; padding: 0.25rem 0.75rem; border-radius: 20px; font-size: 0.8rem; font-weight: 500;">
+                                            ${grupo.estudiantePrograma}
                                         </span>
                                     </td>
                                     <td style="padding: 1rem; text-align: center;">
                                         <div style="display: inline-flex; align-items: center; gap: 0.5rem; background: ${calificacionColor}15; color: ${calificacionColor}; padding: 0.5rem 1rem; border-radius: 20px; font-weight: bold;">
                                             <i class="fas ${notaFinal >= 70 ? 'fa-check-circle' : notaFinal >= 50 ? 'fa-exclamation-circle' : 'fa-times-circle'}"></i>
-                                            ${r.calificacionNorm === null ? 'Pendiente' : Math.round(notaFinal) + '%' + (r.requiereRevision && !r.revisadaPorDocente ? ' (provisional)' : '')}
+                                            ${grupo.promedio === null ? 'Pendiente' : grupo.promedio + '% promedio'}
                                         </div>
                                     </td>
                                     <td style="padding: 1rem; text-align: center; color: #64748b; font-size: 0.9rem;">
@@ -289,12 +330,28 @@
                                     </td>
                                     <td style="padding: 1rem; text-align: center;">
                                         <div style="display: flex; gap: 0.5rem; justify-content: center; flex-wrap: wrap;">
-                                            <button onclick="resultadosActividades.verDetalle('${r.id}', '${r.tipo}')" style="background: #3b82f6; color: white; border: none; padding: 0.5rem 1rem; border-radius: 6px; cursor: pointer; font-size: 0.85rem; transition: all 0.2s;" onmouseover="this.style.background='#1e3a8a'" onmouseout="this.style.background='#3b82f6'">
-                                                <i class="fas fa-eye"></i> Ver
+                                            <button onclick="resultadosActividades.toggleEstudiante('${idGrupo}', this)" style="background: #3b82f6; color: white; border: none; padding: 0.5rem 1rem; border-radius: 6px; cursor: pointer; font-size: 0.85rem;">
+                                                <i class="fas fa-chevron-down"></i> Ver actividades
                                             </button>
-                                            ${r.tipo === 'clase' ? '' : `<button onclick="resultadosActividades.permitirReintento('${r.id}', '${r.estudianteId}', '${r.actividadId}', '${r.tipo}')" style="background: #f59e0b; color: white; border: none; padding: 0.5rem 1rem; border-radius: 6px; cursor: pointer; font-size: 0.85rem; transition: all 0.2s;" onmouseover="this.style.background='#d97706'" onmouseout="this.style.background='#f59e0b'">
-                                                <i class="fas fa-redo"></i> Reintento
-                                            </button>`}
+                                        </div>
+                                    </td>
+                                </tr>
+                                <tr id="${idGrupo}" style="display:none;background:#f8fafc;">
+                                    <td colspan="6" style="padding:0 1rem 1rem 4.75rem;">
+                                        <div style="display:grid;gap:.65rem;padding-top:.75rem;">
+                                            ${grupo.actividades.map(r => {
+                                                const nota = r.calificacionNorm;
+                                                const color = nota >= 70 ? '#166534' : nota >= 50 ? '#92400e' : '#b91c1c';
+                                                const fecha = r.fechaNorm ? new Date(r.fechaNorm).toLocaleDateString('es-ES') : 'Sin fecha';
+                                                return `<div style="display:grid;grid-template-columns:minmax(220px,1.5fr) 1fr auto;gap:1rem;align-items:center;padding:.8rem 1rem;background:white;border:1px solid #e2e8f0;border-left:4px solid ${color};border-radius:9px;">
+                                                    <div><strong style="color:#1e293b;">${r.actividadTitulo}</strong><div style="font-size:.78rem;color:#64748b;margin-top:.2rem;">${r.tipo === 'clase' ? 'Clase interactiva' : r.tipo === 'interactiva' ? 'Actividad interactiva' : 'Actividad manual'} · ${fecha}</div></div>
+                                                    <div style="color:${color};font-weight:800;">${nota === null || nota === undefined ? 'Pendiente' : `${Math.round(nota)}%`}</div>
+                                                    <div style="display:flex;gap:.4rem;justify-content:flex-end;">
+                                                        <button onclick="resultadosActividades.verDetalle('${r.id}', '${r.tipo}')" style="background:#3b82f6;color:white;border:0;padding:.45rem .7rem;border-radius:6px;cursor:pointer;"><i class="fas fa-eye"></i> Ver</button>
+                                                        ${r.tipo === 'clase' ? '' : `<button onclick="resultadosActividades.permitirReintento('${r.id}', '${r.estudianteId}', '${r.actividadId}', '${r.tipo}')" style="background:#f59e0b;color:white;border:0;padding:.45rem .7rem;border-radius:6px;cursor:pointer;"><i class="fas fa-redo"></i> Reintento</button>`}
+                                                    </div>
+                                                </div>`;
+                                            }).join('')}
                                         </div>
                                     </td>
                                 </tr>`;
@@ -544,6 +601,16 @@
         return el ? el.value : '';
     }
 
+    function toggleEstudiante(id, boton) {
+        const fila = document.getElementById(id);
+        if (!fila) return;
+        const abrir = fila.style.display === 'none';
+        fila.style.display = abrir ? 'table-row' : 'none';
+        boton.innerHTML = abrir
+            ? '<i class="fas fa-chevron-up"></i> Ocultar'
+            : '<i class="fas fa-chevron-down"></i> Ver actividades';
+    }
+
     window.resultadosActividades = {
         switchTab,
         switchActividadesTab: tab => switchTab(tab),
@@ -557,6 +624,7 @@
         load,
         loadNoRespondidos,
         verDetalle,
-        permitirReintento
+        permitirReintento,
+        toggleEstudiante
     };
 })();

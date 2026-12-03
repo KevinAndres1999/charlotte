@@ -214,6 +214,15 @@ test('los resultados separan actividades y entregas de colecciones distintas con
     assert.equal((elements.resultadosActividadesList.innerHTML.match(/fa-redo/g) || []).length, 2);
 });
 
+test('respondidos agrupa todas las actividades debajo de un solo estudiante', async () => {
+    const resultados = fs.readFileSync(path.join(__dirname, '..', 'js', 'admin', 'modules', 'resultados-actividades.js'), 'utf8');
+    assert.match(resultados, /const estudiantes = new Map\(\)/);
+    assert.match(resultados, /grupo\.actividades\.length/);
+    assert.match(resultados, /Ver actividades/);
+    assert.match(resultados, /toggleEstudiante/);
+    assert.match(resultados, /totalEl\) totalEl\.textContent = agrupados\.length/);
+});
+
 test('la navegación principal reúne actividades, respondidos y no respondidos', () => {
     const resultados = fs.readFileSync(path.join(__dirname, '..', 'js', 'admin', 'modules', 'resultados-actividades.js'), 'utf8');
     assert.match(source, /switchTab\('respondidos'\)/);
