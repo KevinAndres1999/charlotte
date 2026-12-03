@@ -214,6 +214,17 @@ test('los resultados separan actividades y entregas de colecciones distintas con
     assert.equal((elements.resultadosActividadesList.innerHTML.match(/fa-redo/g) || []).length, 2);
 });
 
+test('la navegación principal reúne actividades, respondidos y no respondidos', () => {
+    const resultados = fs.readFileSync(path.join(__dirname, '..', 'js', 'admin', 'modules', 'resultados-actividades.js'), 'utf8');
+    assert.match(source, /switchTab\('respondidos'\)/);
+    assert.match(source, /switchTab\('noRespondidos'\)/);
+    assert.doesNotMatch(source, /id="tabResultadosActividades"/);
+    assert.match(source, /resultadosActividades\.abrirActividad/);
+    assert.match(resultados, /cacheCatalogo/);
+    assert.match(resultados, /sincronizarFiltros/);
+    assert.match(resultados, /abrirActividad/);
+});
+
 test('no respondidos consulta la colección seleccionada y excluye alumnos no asignados', async () => {
     const resultados = fs.readFileSync(path.join(__dirname, '..', 'js', 'admin', 'modules', 'resultados-actividades.js'), 'utf8');
     const elements = {

@@ -1,70 +1,68 @@
 (function() {
     'use strict';
 
-    const TABS = {
-        actividades: 'actividades',
-        resultados: 'resultados'
-    };
+    let cacheCatalogo = null;
+    let cacheEntregas = null;
+    let cacheUsuarios = null;
 
     function switchTab(tab) {
         const tabActividades = document.getElementById('tabActividades');
-        const tabResultados = document.getElementById('tabResultadosActividades');
+        const tabRespondidos = document.getElementById('tabRespondidosActividades');
+        const tabNoRespondidos = document.getElementById('tabNoRespondidosActividades');
         const panelResultados = document.getElementById('panelResultadosActividades');
         const seccion = document.getElementById('entregas-viewer');
 
-        if (!tabActividades || !tabResultados || !panelResultados || !seccion) {
+        if (!tabActividades || !tabRespondidos || !tabNoRespondidos || !panelResultados || !seccion) {
             console.warn('ResultadosActividades: elementos de tabs no encontrados');
             return;
         }
 
-        const mostrarResultados = tab === 'resultados';
+        [tabActividades, tabRespondidos, tabNoRespondidos].forEach(boton => {
+            boton.classList.remove('active');
+            boton.style.background = '#f1f5f9';
+            boton.style.color = '#64748b';
+        });
+        const activa = tab === 'actividades' ? tabActividades : tab === 'respondidos' ? tabRespondidos : tabNoRespondidos;
+        activa.classList.add('active');
+        activa.style.background = tab === 'actividades' ? '#0a2463' : '#10b981';
+        activa.style.color = 'white';
 
-        if (mostrarResultados) {
-            tabResultados.style.background = '#10b981';
-            tabResultados.style.color = 'white';
-            tabActividades.style.background = '#f1f5f9';
-            tabActividades.style.color = '#64748b';
-            seccion.classList.add('mostrando-resultados');
-            panelResultados.style.display = 'block';
-            load();
-        } else {
-            tabActividades.style.background = '#0a2463';
-            tabActividades.style.color = 'white';
-            tabResultados.style.background = '#f1f5f9';
-            tabResultados.style.color = '#64748b';
-            seccion.classList.remove('mostrando-resultados');
-            panelResultados.style.display = 'none';
-        }
+        const mostrarActividades = tab === 'actividades';
+        seccion.classList.toggle('mostrando-resultados', !mostrarActividades);
+        panelResultados.style.display = mostrarActividades ? 'none' : 'block';
+        sincronizarFiltros(tab);
+        if (!mostrarActividades) switchResultadosTab(tab);
     }
 
-    function switchActividadesTab(tab) {
-        switchTab(tab);
+    function sincronizarFiltros(destino) {
+        const pares = [
+            ['filtroProgResultadosActividades', 'filtroProgNoRespondidosActividades'],
+            ['filtroSedeResultadosActividades', 'filtroSedeNoRespondidosActividades'],
+            ['filtroHorarioResultadosActividades', 'filtroHorarioNoRespondidosActividades'],
+            ['filtroActividadResultados', 'filtroActividadNoRespondidos'],
+            ['buscarEstudianteResultadosActividades', 'buscarNoRespondidosActividades']
+        ];
+        pares.forEach(([respondidos, noRespondidos]) => {
+            const desde = document.getElementById(destino === 'respondidos' ? noRespondidos : respondidos);
+            const hacia = document.getElementById(destino === 'respondidos' ? respondidos : noRespondidos);
+            if (desde && hacia && desde.value) hacia.value = desde.value;
+        });
     }
 
     function switchResultadosTab(tab) {
-        const tabRespondidos = document.getElementById('tabRespondidosActividades');
-        const tabNoRespondidos = document.getElementById('tabNoRespondidosActividades');
         const panelRespondidos = document.getElementById('panelRespondidosActividades');
         const panelNoRespondidos = document.getElementById('panelNoRespondidosActividades');
 
-        if (!tabRespondidos || !tabNoRespondidos || !panelRespondidos || !panelNoRespondidos) {
+        if (!panelRespondidos || !panelNoRespondidos) {
             console.warn('ResultadosActividades: elementos de sub-tabs no encontrados');
             return;
         }
 
         if (tab === 'respondidos') {
-            tabRespondidos.style.background = '#10b981';
-            tabRespondidos.style.color = 'white';
-            tabNoRespondidos.style.background = '#f1f5f9';
-            tabNoRespondidos.style.color = '#64748b';
             panelRespondidos.style.display = 'block';
             panelNoRespondidos.style.display = 'none';
             load();
         } else if (tab === 'noRespondidos') {
-            tabNoRespondidos.style.background = '#10b981';
-            tabNoRespondidos.style.color = 'white';
-            tabRespondidos.style.background = '#f1f5f9';
-            tabRespondidos.style.color = '#64748b';
             panelRespondidos.style.display = 'none';
             panelNoRespondidos.style.display = 'block';
             loadNoRespondidos();
@@ -76,11 +74,15 @@
         const selectNoResp = document.getElementById('filtroActividadNoRespondidos');
         if (!select && !selectNoResp) return Promise.resolve();
 
-        return Promise.all([
+        const cargarCatalogo = () => cacheCatalogo || Promise.all([
             getDocs(collection(db, 'activities')),
             getDocs(collection(db, 'actividades_interactivas')),
             getDocs(collection(db, 'clasesInteractivas'))
         ]).then(([actSnapshot, iaSnapshot, clasesSnapshot]) => {
+            cacheCatalogo = [actSnapshot, iaSnapshot, clasesSnapshot];
+            return cacheCatalogo;
+        });
+        return Promise.resolve(cargarCatalogo()).then(([actSnapshot, iaSnapshot, clasesSnapshot]) => {
             const actividades = [];
             actSnapshot.forEach(d => actividades.push({ clave: `actividad:${d.id}`, titulo: d.data().titulo || d.data().nombre || 'Sin título' }));
             iaSnapshot.forEach(d => actividades.push({ clave: `interactiva:${d.id}`, titulo: `${d.data().titulo || d.data().nombre || 'Sin título'} (interactiva)` }));
@@ -111,11 +113,15 @@
         try {
             await loadActividadesSelect();
 
-            const [entregasSnap, entregasIASnap, progresoClasesSnap, usersSnap] = await Promise.all([
+            const cargarEntregas = () => cacheEntregas || Promise.all([
                 getDocs(collection(db, 'entregas')),
                 getDocs(collection(db, 'entregas_interactivas')),
-                getDocs(collection(db, 'clasesInteractivasProgreso')),
-                getDocs(collection(db, 'users'))
+                getDocs(collection(db, 'clasesInteractivasProgreso'))
+            ]).then(dato => { cacheEntregas = dato; return dato; });
+            const cargarUsuarios = () => cacheUsuarios || getDocs(collection(db, 'users'))
+                .then(dato => { cacheUsuarios = dato; return dato; });
+            const [[entregasSnap, entregasIASnap, progresoClasesSnap], usersSnap] = await Promise.all([
+                cargarEntregas(), cargarUsuarios()
             ]);
 
             const usersMap = {};
@@ -126,9 +132,9 @@
             });
 
             const actividadesMap = {};
-            (await getDocs(collection(db, 'activities'))).forEach(d => { actividadesMap[`actividad:${d.id}`] = d.data(); });
-            (await getDocs(collection(db, 'actividades_interactivas'))).forEach(d => { actividadesMap[`interactiva:${d.id}`] = d.data(); });
-            (await getDocs(collection(db, 'clasesInteractivas'))).forEach(d => { actividadesMap[`clase:${d.id}`] = d.data(); });
+            cacheCatalogo[0].forEach(d => { actividadesMap[`actividad:${d.id}`] = d.data(); });
+            cacheCatalogo[1].forEach(d => { actividadesMap[`interactiva:${d.id}`] = d.data(); });
+            cacheCatalogo[2].forEach(d => { actividadesMap[`clase:${d.id}`] = d.data(); });
 
             const entregas = [];
             entregasSnap.forEach(d => entregas.push({ id: d.id, ...d.data(), tipo: 'actividad' }));
@@ -332,12 +338,14 @@
             const tipo = filtroActividad.slice(0, separador);
             const actividadId = filtroActividad.slice(separador + 1);
             if (separador < 0 || !actividadId || !['actividad', 'interactiva', 'clase'].includes(tipo)) throw new Error('Selecciona una actividad válida.');
+            const campoActividad = tipo === 'clase' ? 'claseId' : 'actividadId';
+            const cargarUsuarios = () => cacheUsuarios || getDocs(collection(db, 'users'))
+                .then(dato => { cacheUsuarios = dato; return dato; });
             const coleccionEntregas = tipo === 'clase' ? 'clasesInteractivasProgreso'
                 : (tipo === 'interactiva' ? 'entregas_interactivas' : 'entregas');
-            const campoActividad = tipo === 'clase' ? 'claseId' : 'actividadId';
             const [entregasSnap, usersSnap] = await Promise.all([
                 getDocs(query(collection(db, coleccionEntregas), where(campoActividad, '==', actividadId))),
-                getDocs(collection(db, 'users'))
+                cargarUsuarios()
             ]);
 
             const usersMap = {};
@@ -350,7 +358,10 @@
             const respondieron = new Set();
             entregasSnap.forEach(d => {
                 const e = d.data();
-                if (e.estudianteId && (tipo !== 'clase' || e.completada === true)) respondieron.add(e.estudianteId.toString().toLowerCase());
+                const perteneceAActividad = !e[campoActividad] || e[campoActividad] === actividadId;
+                if (perteneceAActividad && e.estudianteId && (tipo !== 'clase' || e.completada === true)) {
+                    respondieron.add(e.estudianteId.toString().toLowerCase());
+                }
             });
             const actividad = await buscarActividadPorId(actividadId, tipo);
             if (!actividad) throw new Error('No se encontró la actividad seleccionada.');
@@ -491,6 +502,7 @@
                 await updateDoc(ref, { reintentoPermitido: true });
             }
             alert('Reintento permitido. La entrega y su nota se conservaron.');
+            cacheEntregas = null;
             load();
         } catch (err) {
             console.error('Error al permitir reintento:', err);
@@ -499,10 +511,32 @@
     }
 
     async function buscarActividadPorId(actividadId, tipo) {
+        await loadActividadesSelect();
+        const indice = tipo === 'clase' ? 2 : tipo === 'interactiva' ? 1 : 0;
+        const snapshot = cacheCatalogo?.[indice];
+        let encontrado = snapshot?.docs?.find(item => item.id === actividadId) || null;
+        if (!encontrado && typeof snapshot?.forEach === 'function') {
+            snapshot.forEach(item => { if (item.id === actividadId) encontrado = item; });
+        }
+        if (encontrado) {
+            const datos = encontrado.data();
+            if (datos.programa || datos.sedes || datos.horarios || datos.visiblePara || datos.secciones) return datos;
+        }
         const coleccion = tipo === 'clase' ? 'clasesInteractivas'
             : (tipo === 'interactiva' ? 'actividades_interactivas' : 'activities');
         const snap = await getDoc(doc(db, coleccion, actividadId));
-        return snap.exists ? snap.data() : null;
+        return snap.exists ? snap.data() : (encontrado ? encontrado.data() : null);
+    }
+
+    async function abrirActividad(actividadId, coleccion) {
+        await loadActividadesSelect();
+        const tipo = coleccion === 'activities' ? 'actividad' : 'interactiva';
+        const select = document.getElementById('filtroActividadResultados');
+        const selectPendientes = document.getElementById('filtroActividadNoRespondidos');
+        const clave = `${tipo}:${actividadId}`;
+        if (select) select.value = clave;
+        if (selectPendientes) selectPendientes.value = clave;
+        switchTab('respondidos');
     }
 
     function val(id) {
@@ -512,8 +546,14 @@
 
     window.resultadosActividades = {
         switchTab,
-        switchActividadesTab,
-        switchResultadosTab,
+        switchActividadesTab: tab => switchTab(tab),
+        switchResultadosTab: tab => switchTab(tab === 'respondidos' ? 'respondidos' : 'noRespondidos'),
+        abrirActividad,
+        invalidarCache() {
+            cacheCatalogo = null;
+            cacheEntregas = null;
+            cacheUsuarios = null;
+        },
         load,
         loadNoRespondidos,
         verDetalle,

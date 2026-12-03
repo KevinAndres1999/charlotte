@@ -7553,7 +7553,8 @@ Ejemplo:
                         background: #0a2463 !important;
                         color: #fff !important;
                     }
-                    #tabResultadosActividades.active {
+                    #tabRespondidosActividades.active,
+                    #tabNoRespondidosActividades.active {
                         background: #10b981 !important;
                         color: #fff !important;
                     }
@@ -7877,27 +7878,20 @@ Ejemplo:
 
                 <!-- Pestañas de navegación -->
                 <div id="tabsActividadesResultados" style="display: flex; gap: 0; margin-bottom: 1.5rem; border-bottom: 3px solid #e2e8f0;">
-                    <button type="button" onclick="resultadosActividades.switchActividadesTab('actividades')" id="tabActividades" class="tab-btn-cuest active" style="padding: 1rem 2rem; font-size: 1rem; font-weight: 600; border: none; background: #0a2463; color: white; cursor: pointer; border-radius: 12px 12px 0 0; display: flex; align-items: center; gap: 0.5rem; transition: all 0.3s ease;">
+                    <button type="button" onclick="resultadosActividades.switchTab('actividades')" id="tabActividades" class="tab-btn-cuest active" style="padding: 1rem 2rem; font-size: 1rem; font-weight: 600; border: none; background: #0a2463; color: white; cursor: pointer; border-radius: 12px 12px 0 0; display: flex; align-items: center; gap: 0.5rem; transition: all 0.3s ease;">
                         <i class="fas fa-tasks"></i> Actividades
                     </button>
-                    <button type="button" onclick="resultadosActividades.switchTab('resultados')" id="tabResultadosActividades" class="tab-btn-cuest" style="padding: 1rem 2rem; font-size: 1rem; font-weight: 600; border: none; background: #f1f5f9; color: #64748b; cursor: pointer; border-radius: 12px 12px 0 0; display: flex; align-items: center; gap: 0.5rem; transition: all 0.3s ease;">
-                        <i class="fas fa-poll"></i> Resultados
+                    <button type="button" onclick="resultadosActividades.switchTab('respondidos')" id="tabRespondidosActividades" class="tab-btn-cuest" style="padding: 1rem 2rem; font-size: 1rem; font-weight: 600; border: none; background: #f1f5f9; color: #64748b; cursor: pointer; border-radius: 12px 12px 0 0; display: flex; align-items: center; gap: 0.5rem; transition: all 0.3s ease;">
+                        <i class="fas fa-check-circle"></i> Respondidos
+                    </button>
+                    <button type="button" onclick="resultadosActividades.switchTab('noRespondidos')" id="tabNoRespondidosActividades" class="tab-btn-cuest" style="padding: 1rem 2rem; font-size: 1rem; font-weight: 600; border: none; background: #f1f5f9; color: #64748b; cursor: pointer; border-radius: 12px 12px 0 0; display: flex; align-items: center; gap: 0.5rem; transition: all 0.3s ease;">
+                        <i class="fas fa-user-times"></i> No Respondidos
                     </button>
                 </div>
 
                 <!-- Panel de Resultados de Actividades -->
                 <div id="panelResultadosActividades" style="display: none;">
                     <div class="quiz-builder-section">
-                        <!-- Pestañas de navegación -->
-                        <div style="display: flex; gap: 0; margin-bottom: 1.5rem; border-bottom: 3px solid #e2e8f0;">
-                            <button type="button" onclick="resultadosActividades.switchResultadosTab('respondidos')" id="tabRespondidosActividades" class="tab-btn-cuest active" style="padding: 1rem 2rem; font-size: 1rem; font-weight: 600; border: none; background: #10b981; color: white; cursor: pointer; border-radius: 12px 12px 0 0; display: flex; align-items: center; gap: 0.5rem; transition: all 0.3s ease;">
-                                <i class="fas fa-check-circle"></i> Respondidos
-                            </button>
-                            <button type="button" onclick="resultadosActividades.switchResultadosTab('noRespondidos')" id="tabNoRespondidosActividades" class="tab-btn-cuest" style="padding: 1rem 2rem; font-size: 1rem; font-weight: 600; border: none; background: #f1f5f9; color: #64748b; cursor: pointer; border-radius: 12px 12px 0 0; display: flex; align-items: center; gap: 0.5rem; transition: all 0.3s ease;">
-                                <i class="fas fa-user-times"></i> No Respondidos
-                            </button>
-                        </div>
-
                         <!-- Panel de Respondidos -->
                         <div id="panelRespondidosActividades">
                             <div class="quiz-builder-header" style="background: #10b981; color: white; margin: -2rem -2rem 2rem -2rem; padding: 3rem 2rem; border-radius: 12px 12px 0 0;">
@@ -11042,15 +11036,15 @@ Ejemplo:
                     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-bottom: 2rem;">
                         <div style="background: #10b981; color: white; padding: 1.5rem; border-radius: 12px; text-align: center;">
                             <h4 style="margin: 0 0 0.5rem 0;"><i class="fas fa-file-alt"></i> Total Entregas</h4>
-                            <p style="font-size: 2rem; font-weight: bold; margin: 0;" id="total-entregas">0</p>
+                            <p style="font-size: 2rem; font-weight: bold; margin: 0;" id="legacy-total-entregas">0</p>
                         </div>
                         <div style="background: #f59e0b; color: white; padding: 1.5rem; border-radius: 12px; text-align: center;">
                             <h4 style="margin: 0 0 0.5rem 0;"><i class="fas fa-clock"></i> Pendientes</h4>
-                            <p style="font-size: 2rem; font-weight: bold; margin: 0;" id="pendientes-entregas">0</p>
+                            <p style="font-size: 2rem; font-weight: bold; margin: 0;" id="legacy-pendientes-entregas">0</p>
                         </div>
                         <div style="background: #10b981; color: white; padding: 1.5rem; border-radius: 12px; text-align: center;">
                             <h4 style="margin: 0 0 0.5rem 0;"><i class="fas fa-check-circle"></i> Calificadas</h4>
-                            <p style="font-size: 2rem; font-weight: bold; margin: 0;" id="calificadas-entregas">0</p>
+                            <p style="font-size: 2rem; font-weight: bold; margin: 0;" id="legacy-calificadas-entregas">0</p>
                         </div>
                     </div>
 
@@ -23143,8 +23137,8 @@ REGLAS ESTRICTAS:
                                 </div>
                             </div>
                             <div class="gestion-card-actions">
-                                <button onclick="event.stopPropagation(); loadEntregasDeActividad('${actividad.id}', '${actividad.coleccion}')" style="background:#8b5cf6;color:white;border:0">
-                                    <i class="fas fa-eye"></i> Entregas
+                                <button onclick="event.stopPropagation(); resultadosActividades.abrirActividad('${actividad.id}', '${actividad.coleccion}')" style="background:#8b5cf6;color:white;border:0">
+                                    <i class="fas fa-eye"></i> Respuestas
                                 </button>
                                 <button class="gestion-edit-btn" onclick="event.stopPropagation(); editarActividadDesdeGestion('${actividad.id}', '${actividad.coleccion}')">
                                     <i class="fas fa-pen"></i> Editar
@@ -23977,6 +23971,7 @@ REGLAS ESTRICTAS:
                 // Actualizar datos locales
                 entregasData[currentEntregaIndex].nota = nota;
                 entregasData[currentEntregaIndex].comentario = comentarios;
+                window.resultadosActividades?.invalidarCache();
                 
                 // Mostrar confirmación
                 document.getElementById('calificacionSection').style.display = 'none';
@@ -24459,6 +24454,7 @@ REGLAS ESTRICTAS:
                     requiereRevision: false,
                     revisadaSinNota: true
                 });
+                window.resultadosActividades?.invalidarCache();
                 document.getElementById('entregaEstado').textContent = CharlotteCalificaciones.actividadNota(entrega) !== null ? 'Calificada' : 'Revisada';
                 const icono = document.getElementById('entregaEstadoIcon');
                 icono.className = 'entrega-stat-mini-icon estado calificada';
