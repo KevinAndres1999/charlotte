@@ -50,6 +50,25 @@ test('impide modificar una actividad interactiva que ya tiene entregas', async (
     assert.match(alerts[0], /ya tiene entregas/);
 });
 
+test('permite desactivar una actividad con entregas sin modificar sus calificaciones', async () => {
+    let updated;
+    const context = {
+        db: {},
+        doc: (_db, collectionName, id) => [collectionName, id],
+        getDoc: async () => ({ exists: true, data: () => ({ activa: true, preguntas: [{ tipo: 'quiz' }] }) }),
+        updateDoc: async (ref, data) => { updated = { ref, data }; },
+        confirm: () => true,
+        alert() {},
+        console,
+        cargarActividadesInteractivas: async () => {}
+    };
+    vm.runInNewContext(extract('async function toggleActividadInteractivaEstado(', '// Eliminar actividad interactiva'), context);
+    await context.toggleActividadInteractivaEstado('actividad');
+    assert.deepEqual(Array.from(updated.ref), ['actividades_interactivas', 'actividad']);
+    assert.equal(updated.data.activa, false);
+    assert.deepEqual(Object.keys(updated.data), ['activa', 'fechaActualizacion']);
+});
+
 test('no elimina actividades con entregas', async () => {
     let deleted = false;
     const alerts = [];

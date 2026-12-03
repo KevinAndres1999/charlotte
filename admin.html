@@ -20067,6 +20067,9 @@ REGLAS IMPORTANTES:
                             </span>
                         </div>
                         <div style="display: flex; gap: 0.5rem; margin-top: 1rem; justify-content: flex-end;">
+                            <button onclick="event.stopPropagation(); toggleActividadInteractivaEstado('${act.id}')" style="padding: 0.4rem 0.75rem; background: ${act.activa ? '#64748b' : '#10b981'}; color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 0.8rem;" title="${act.activa ? 'Desactivar' : 'Activar'} actividad">
+                                <i class="fas fa-${act.activa ? 'eye-slash' : 'eye'}"></i> ${act.activa ? 'Desactivar' : 'Activar'}
+                            </button>
                             <button onclick="event.stopPropagation(); editarActividadInteractiva('${act.id}')" style="padding: 0.4rem 0.75rem; background: #f59e0b; color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 0.8rem;">
                                 <i class="fas fa-edit"></i>
                             </button>
@@ -20105,6 +20108,29 @@ REGLAS IMPORTANTES:
         // Editar actividad interactiva
         function editarActividadInteractiva(actividadId) {
             verActividadInteractiva(actividadId);
+        }
+
+        async function toggleActividadInteractivaEstado(actividadId) {
+            try {
+                const referencia = doc(db, 'actividades_interactivas', actividadId);
+                const snapshot = await getDoc(referencia);
+                if (!snapshot.exists) {
+                    alert('Actividad no encontrada');
+                    return;
+                }
+
+                const activa = snapshot.data().activa !== false;
+                if (!confirm(`${activa ? 'Desactivar' : 'Activar'} esta actividad para los estudiantes? Las entregas se conservarán.`)) return;
+
+                await updateDoc(referencia, {
+                    activa: !activa,
+                    fechaActualizacion: new Date().toISOString()
+                });
+                await cargarActividadesInteractivas();
+            } catch (error) {
+                console.error('Error cambiando el estado de la actividad:', error);
+                alert('No se pudo cambiar el estado de la actividad: ' + error.message);
+            }
         }
 
         // Eliminar actividad interactiva
