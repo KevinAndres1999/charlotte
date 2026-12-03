@@ -23166,6 +23166,15 @@ REGLAS ESTRICTAS:
                 }
                 entrega.nota = CharlotteCalificaciones.actividadNota(entrega);
                 entrega.fechaEntrega = entrega.fechaEntrega || entrega.fecha;
+                let actividadCatalogo = null;
+                if (entrega.actividadId && coleccion === 'entregas_interactivas') {
+                    try {
+                        const actividadSnap = await getDoc(doc(db, 'actividades_interactivas', entrega.actividadId));
+                        if (actividadSnap.exists) actividadCatalogo = actividadSnap.data();
+                    } catch (error) {
+                        console.warn('No se pudo cargar la definición de la actividad interactiva:', error);
+                    }
+                }
                 // Obtener nombre del estudiante desde la colección de usuarios
                 let nombreEstudiante = 'Estudiante';
                 if (entrega.estudianteId) {
@@ -23186,8 +23195,8 @@ REGLAS ESTRICTAS:
                 document.getElementById('entregaDetail').style.display = 'block';
                 
                 // Actualizar banner
-                document.getElementById('entregaBannerTitle').textContent = `Entrega: ${entrega.actividadTitulo || 'Actividad'}`;
-                document.getElementById('entregaBannerPrograma').textContent = entrega.programa || 'Sin programa';
+                document.getElementById('entregaBannerTitle').textContent = `Entrega: ${actividadCatalogo?.titulo || entrega.actividadTitulo || 'Actividad'}`;
+                document.getElementById('entregaBannerPrograma').textContent = actividadCatalogo?.programa || entrega.programa || 'Sin programa';
                 document.getElementById('entregaBannerEstudiante').textContent = nombreEstudiante;
                 document.getElementById('entregaBannerFecha').textContent = new Date(entrega.fechaEntrega || Date.now()).toLocaleDateString('es-ES');
                 
@@ -23201,25 +23210,25 @@ REGLAS ESTRICTAS:
                 estadoIconEl.className = tieneNota ? 'entrega-stat-mini-icon estado calificada' : 'entrega-stat-mini-icon estado';
                 estadoIconEl.innerHTML = `<i class="fas fa-${estadoIcon}"></i>`;
                 document.getElementById('entregaCalificacion').textContent = tieneNota ? entrega.nota : '-';
-                document.getElementById('entregaIntentos').textContent = entrega.intentos || '1';
+                document.getElementById('entregaIntentos').textContent = entrega.intentosRealizados || entrega.intentos || '1';
                 
                 // Actualizar contenido
                 document.getElementById('entregaActividadInfo').innerHTML = `
                     <div class="actividad-info-header">
                         <div class="actividad-title">
-                            <i class="fas fa-tasks"></i> ${entrega.actividadTitulo || 'Sin título'}
+                            <i class="fas fa-tasks"></i> ${escapeHtmlCalif(actividadCatalogo?.titulo || entrega.actividadTitulo || 'Actividad no disponible')}
                         </div>
                         <div class="actividad-meta">
-                            <div class="meta-item"><i class="fas fa-tag"></i> ${entrega.tipo || 'General'}</div>
-                            <div class="meta-item"><i class="fas fa-graduation-cap"></i> ${entrega.programa || 'Sin programa'}</div>
-                            ${entrega.dificultad ? `<div class="meta-item"><i class="fas fa-chart-line"></i> ${entrega.dificultad}</div>` : ''}
-                            ${entrega.tiempoEstimado ? `<div class="meta-item"><i class="fas fa-clock"></i> ${entrega.tiempoEstimado} min</div>` : ''}
+                            <div class="meta-item"><i class="fas fa-tag"></i> ${escapeHtmlCalif(entrega.tipo || 'Actividad interactiva')}</div>
+                            <div class="meta-item"><i class="fas fa-graduation-cap"></i> ${escapeHtmlCalif(actividadCatalogo?.programa || entrega.programa || 'Sin programa')}</div>
+                            ${(actividadCatalogo?.dificultad || entrega.dificultad) ? `<div class="meta-item"><i class="fas fa-chart-line"></i> ${escapeHtmlCalif(actividadCatalogo?.dificultad || entrega.dificultad)}</div>` : ''}
+                            ${(actividadCatalogo?.tiempoEstimado || entrega.tiempoEstimado) ? `<div class="meta-item"><i class="fas fa-clock"></i> ${actividadCatalogo?.tiempoEstimado || entrega.tiempoEstimado} min</div>` : ''}
                         </div>
                     </div>
-                    ${entrega.actividadDescripcion ? `
+                    ${(actividadCatalogo?.descripcion || entrega.actividadDescripcion) ? `
                     <div class="actividad-description">
                         <h4><i class="fas fa-info-circle"></i> Descripción</h4>
-                        <p>${entrega.actividadDescripcion}</p>
+                        <p>${escapeHtmlCalif(actividadCatalogo?.descripcion || entrega.actividadDescripcion)}</p>
                     </div>
                     ` : ''}
                     ${entrega.objetivos ? `
@@ -23236,9 +23245,29 @@ REGLAS ESTRICTAS:
                     ` : ''}
                 `;
                 
-                const detallesIntento = entrega.historialIntentos?.[entrega.historialIntentos.length - 1]?.detalles || entrega.detalles || [];
+                const ultimoIntento = entrega.historialIntentos?.[entrega.historialIntentos.length - 1];
+                const detallesIntento = ultimoIntento &&
+                    (entrega.puntaje == null || ultimoIntento.puntaje == null || Number(ultimoIntento.puntaje) === Number(entrega.puntaje))
+                    ? (ultimoIntento.detalles || [])
+                    : (entrega.detalles || []);
                 document.getElementById('entregaContenido').innerHTML = entrega.entrega || (detallesIntento.length
-                    ? detallesIntento.map((detalle, index) => `<p><strong>Pregunta ${index + 1}:</strong> ${escapeHtmlCalif(detalle.respuesta || 'Sin respuesta')}<br>${escapeHtmlCalif(detalle.feedback || '')}</p>`).join('')
+                    ? detallesIntento.map((detalle, index) => {
+                        const puntos = Number(detalle.puntos);
+                        const estado = puntos >= 1 ? 'Correcta' : puntos > 0 ? 'Parcial' : 'Incorrecta';
+                        const color = puntos >= 1 ? '#166534' : puntos > 0 ? '#92400e' : '#b91c1c';
+                        const pregunta = actividadCatalogo?.preguntas?.[index]?.pregunta || actividadCatalogo?.preguntas?.[index]?.texto;
+                        const respuesta = detalle.respuesta !== undefined && detalle.respuesta !== null && detalle.respuesta !== ''
+                            ? detalle.respuesta
+                            : 'Respuesta histórica no registrada';
+                        return `<div style="padding:1rem;margin-bottom:.75rem;border:1px solid #e2e8f0;border-radius:10px;background:#fff;">
+                            <div style="display:flex;justify-content:space-between;gap:1rem;align-items:flex-start;margin-bottom:.5rem;">
+                                <strong>Pregunta ${index + 1}${pregunta ? `: ${escapeHtmlCalif(pregunta)}` : ''}</strong>
+                                <span style="color:${color};font-weight:700;white-space:nowrap;">${estado} · ${Number.isFinite(puntos) ? `${Math.round(puntos * 100)}%` : 'Pendiente'}</span>
+                            </div>
+                            <p style="margin:.35rem 0;color:#334155;"><strong>Respuesta:</strong> ${escapeHtmlCalif(respuesta)}</p>
+                            <p style="margin:.35rem 0;color:#64748b;">${escapeHtmlCalif(detalle.feedback || '')}</p>
+                        </div>`;
+                    }).join('')
                     : 'Sin contenido entregado');
                 
                 // Actualizar navegación

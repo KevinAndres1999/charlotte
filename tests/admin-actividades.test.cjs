@@ -87,6 +87,18 @@ test('la gestión de evaluaciones espera Firestore y usa un transporte resilient
     assert.match(source, /onclick="loadEvaluacionesManager\(\)"/);
 });
 
+test('el detalle de entregas muestra el intento que corresponde a la nota final', () => {
+    assert.match(source, /ultimoIntento\.puntaje == null \|\| Number\(ultimoIntento\.puntaje\) === Number\(entrega\.puntaje\)/);
+    assert.match(source, /Respuesta histórica no registrada/);
+    assert.match(source, /actividadCatalogo\?\.titulo/);
+});
+
+test('el módulo de usuarios usa la API compat aunque los helpers globales fallen', () => {
+    const usuarios = fs.readFileSync(path.join(__dirname, '..', 'js', 'admin', 'modules', 'usuarios.js'), 'utf8');
+    assert.match(usuarios, /const collection = \(database, path\) => database\.collection\(path\)/);
+    assert.match(usuarios, /const getDocs = reference => reference\.get\(\)/);
+});
+
 test('no elimina actividades con entregas', async () => {
     let deleted = false;
     const alerts = [];

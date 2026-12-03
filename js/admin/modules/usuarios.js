@@ -6,11 +6,26 @@
 
 // Usar db global de admin.html
 const db = window.db;
-const { collection, getDocs, query, where, doc, setDoc, updateDoc, deleteDoc, addDoc, getDoc } = window;
+const collection = (database, path) => database.collection(path);
+const getDocs = reference => reference.get();
+const getDoc = reference => reference.get();
+const where = (field, operator, value) => ({ field, operator, value });
+const query = (reference, ...constraints) => constraints.reduce(
+    (actual, constraint) => actual.where(constraint.field, constraint.operator, constraint.value),
+    reference
+);
+const doc = (database, path, ...segments) => segments.length
+    ? database.collection(path).doc(segments[0])
+    : database.doc(path);
+const setDoc = (reference, data, options) => options?.merge
+    ? reference.set(data, { merge: true })
+    : reference.set(data);
+const updateDoc = (reference, data) => reference.update(data);
+const deleteDoc = reference => reference.delete();
+const addDoc = (reference, data) => reference.add(data);
 
 // Helper para updateDoc: usa window.updateDoc si existe, si no usa setDoc con merge
-const _updateDoc = window.updateDoc ||
-    ((ref, data) => window.setDoc(ref, data, { merge: true }));
+const _updateDoc = updateDoc;
 
 // Configuración de estados de estudiante
 const ESTADOS_ESTUDIANTE = {
