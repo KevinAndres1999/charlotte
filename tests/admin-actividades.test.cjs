@@ -94,6 +94,13 @@ test('el detalle de entregas muestra el intento que corresponde a la nota final'
     assert.match(source, /actividadCatalogo\?\.titulo/);
 });
 
+test('entregas y detalle usan las tarjetas compactas del rediseño', () => {
+    assert.match(source, /id="entregasGrid"/);
+    assert.match(source, /entrega-resumen-nota/);
+    assert.match(source, /#entregasGrid \.clase-content-grid/);
+    assert.match(source, /#entregaActividadInfo \.actividad-description/);
+});
+
 test('el módulo de usuarios usa la API compat aunque los helpers globales fallen', () => {
     const usuarios = fs.readFileSync(path.join(__dirname, '..', 'js', 'admin', 'modules', 'usuarios.js'), 'utf8');
     assert.match(usuarios, /const collection = \(database, path\) => database\.collection\(path\)/);
