@@ -6,6 +6,7 @@ import { init as initProyecto } from './modules/estudio-proyecto.js';
 import { init as initCalculadora } from './modules/calculadora-module.js';
 import { init as initVideoconferencia } from './modules/videoconferencia-estudiante.js';
 import { renderizarCrucigrama, activarCrucigrama } from './modules/crucigrama.js';
+import { generarSopa, lineaSopa, palabraSeleccionada, normalizarPalabraSopa } from './modules/sopa-letras.js';
 
 function normalizeVisibilityValue(value) {
     return (value || '')
@@ -4652,6 +4653,9 @@ function renderPreguntaInteractiva(p, i) {
                 <div class="clasificar-categorias">
                     ${categorias.map(cat => `
                         <div class="clasificar-categoria" id="cat-${i}-${encodeURIComponent(cat)}"
+                            role="button" tabindex="0"
+                            onclick="clickClasificarCategoria(${i}, '${cat.replace(/'/g, "\\'")}')"
+                            onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); this.click(); }"
                             ondragover="event.preventDefault()"
                             ondrop="dropClasificar(event, ${i}, '${cat.replace(/'/g, "\\'")}')">
                             <div class="clasificar-cat-title">${cat}</div>
@@ -4873,6 +4877,20 @@ function clickClasificarChip(pregIdx, el) {
     }
 }
 
+function clickClasificarCategoria(pregIdx, categoriaDestino) {
+    const contenedor = document.getElementById(`clasificar-${pregIdx}`);
+    if (!contenedor) return;
+    const seleccionado = contenedor.querySelector('.clasificar-chip.selected');
+    if (seleccionado) {
+        moverChipACategoria(pregIdx, seleccionado.dataset.texto, seleccionado.dataset.categoria, categoriaDestino);
+        return;
+    }
+    contenedor.querySelectorAll('.clasificar-categoria').forEach(categoria => categoria.classList.remove('activa'));
+    const destino = [...contenedor.querySelectorAll('.clasificar-categoria')]
+        .find(categoria => categoria.id === `cat-${pregIdx}-${encodeURIComponent(categoriaDestino)}`);
+    destino?.classList.add('activa');
+}
+
 function moverChipACategoria(pregIdx, texto, categoriaOriginal, categoriaDestino) {
     const state = window[`_clasifState_${pregIdx}`];
     if (!state) return;
@@ -4902,9 +4920,13 @@ function moverChipACategoria(pregIdx, texto, categoriaOriginal, categoriaDestino
 
 // ---- Sopa de letras ----
 function renderSopaLetrasHTML(p, i) {
-    const palabras = (p.palabras || []).map(w => w.toUpperCase().replace(/\s/g, ''));
-    const tam = Math.max(10, Math.min(15, palabras.reduce((max, w) => Math.max(max, w.length + 3), 8)));
-    const gridData = generarSopaLetras(palabras, tam);
+    const datos = generarSopa(p.palabras);
+    const { tam, grid: gridData, palabras } = datos;
+    const pistas = {};
+    (p.palabras || []).forEach((palabra, indice) => {
+        const normalizada = normalizarPalabraSopa(palabra);
+        if (p.pistas?.[indice]) pistas[normalizada] = p.pistas[indice];
+    });
 
     let gridHtml = `<div class="sopa-grid" id="sopa-${i}" style="--tam:${tam};">`;
     gridData.forEach((fila, f) => {
@@ -4918,10 +4940,10 @@ function renderSopaLetrasHTML(p, i) {
     const pistasHtml = palabras.map((pal, j) => `
         <div class="sopa-pista" id="pista-${i}-${j}">
             <span class="pista-palabra" id="ppal-${i}-${j}">${'_ '.repeat(pal.length).trim()}</span>
-            <span class="pista-hint">${p.pistas?.[j] || pal}</span>
+            <span class="pista-hint">${pistas[pal] || pal}</span>
         </div>`).join('');
 
-    window[`_sopaState_${i}`] = { palabras, grid: gridData, encontradas: new Set(), seleccion: [], selActiva: null, tam, pistas: p.pistas };
+    window[`_sopaState_${i}`] = { palabras, grid: gridData, encontradas: new Set(), seleccion: [], selActiva: null, tam, pistas };
 
     return `<div class="sopa-wrapper">
         ${gridHtml}
@@ -4929,43 +4951,6 @@ function renderSopaLetrasHTML(p, i) {
             ${pistasHtml}
         </div>
     </div>`;
-}
-
-function generarSopaLetras(palabras, tam) {
-    const grid = Array.from({ length: tam }, () => Array(tam).fill(''));
-    const letras = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-    const orientaciones = [[0,1],[1,0],[1,1],[-1,1],[0,-1],[-1,0],[-1,-1],[1,-1]];
-
-    palabras.forEach(palabra => {
-        let colocada = false;
-        let intentos = 0;
-        while (!colocada && intentos < 200) {
-            intentos++;
-            const [dr, dc] = orientaciones[Math.floor(Math.random() * orientaciones.length)];
-            const fila = Math.floor(Math.random() * tam);
-            const col  = Math.floor(Math.random() * tam);
-            let valido = true;
-            for (let k = 0; k < palabra.length; k++) {
-                const nf = fila + dr * k, nc = col + dc * k;
-                if (nf < 0 || nf >= tam || nc < 0 || nc >= tam) { valido = false; break; }
-                if (grid[nf][nc] !== '' && grid[nf][nc] !== palabra[k]) { valido = false; break; }
-            }
-            if (valido) {
-                for (let k = 0; k < palabra.length; k++) {
-                    grid[fila + dr * k][col + dc * k] = palabra[k];
-                }
-                colocada = true;
-            }
-        }
-    });
-
-    // Rellenar vacíos
-    for (let f = 0; f < tam; f++) {
-        for (let c = 0; c < tam; c++) {
-            if (!grid[f][c]) grid[f][c] = letras[Math.floor(Math.random() * letras.length)];
-        }
-    }
-    return grid;
 }
 
 function initSopaLetras(i, p) {}
@@ -4981,21 +4966,9 @@ function clickSopaCell(i, fila, col, el) {
         state.seleccion = [{ fila, col, el }];
     } else {
         // Segunda celda: determine dirección y marcar todas las celdas intermedias
-        const { fila: f0, col: c0 } = state.selActiva;
-        const df = fila - f0, dc = col - c0;
-        const len = Math.max(Math.abs(df), Math.abs(dc));
-        if (len === 0) {
+        const linea = lineaSopa(state.grid, state.selActiva, { fila, col });
+        if (!linea) {
             // Mismo cell, cancelar
-            state.selActiva = null;
-            state.seleccion.forEach(s => s.el.classList.remove('sopa-sel'));
-            state.seleccion = [];
-            return;
-        }
-        const dr = df === 0 ? 0 : df / Math.abs(df);
-        const dc2 = dc === 0 ? 0 : dc / Math.abs(dc);
-        // Solo permite dirección pura (horizontal, vertical, diagonal 45deg)
-        if (Math.abs(df) !== 0 && Math.abs(dc) !== 0 && Math.abs(df) !== Math.abs(dc)) {
-            // Dirección inválida, cancelar selección
             state.selActiva = null;
             state.seleccion.forEach(s => s.el.classList.remove('sopa-sel'));
             state.seleccion = [];
@@ -5003,21 +4976,18 @@ function clickSopaCell(i, fila, col, el) {
         }
         state.seleccion.forEach(s => s.el.classList.remove('sopa-sel'));
         state.seleccion = [];
-        let palabra = '';
-        for (let k = 0; k <= len; k++) {
-            const nf = f0 + dr * k, nc = c0 + dc2 * k;
-            if (nf < 0 || nf >= state.tam || nc < 0 || nc >= state.tam) break;
+        linea.celdas.forEach(({ fila: nf, col: nc }) => {
             const cellEl = document.getElementById(`sc-${i}-${nf}-${nc}`);
             if (cellEl) {
-                palabra += state.grid[nf][nc];
                 state.seleccion.push({ fila: nf, col: nc, el: cellEl });
                 cellEl.classList.add('sopa-sel');
             }
-        }
+        });
         // Verificar si la palabra es correcta
-        const idxEncontrado = state.palabras.findIndex(pw => pw === palabra || pw === [...palabra].reverse().join(''));
-        if (idxEncontrado !== -1 && !state.encontradas.has(state.palabras[idxEncontrado])) {
-            state.encontradas.add(state.palabras[idxEncontrado]);
+        const palabraEncontrada = palabraSeleccionada(linea.texto, state.palabras);
+        const idxEncontrado = state.palabras.indexOf(palabraEncontrada);
+        if (palabraEncontrada && !state.encontradas.has(palabraEncontrada)) {
+            state.encontradas.add(palabraEncontrada);
             state.seleccion.forEach(s => {
                 s.el.classList.remove('sopa-sel');
                 s.el.classList.add('sopa-encontrada');
@@ -5026,7 +4996,7 @@ function clickSopaCell(i, fila, col, el) {
             const pistaEl = document.getElementById(`pista-${i}-${idxEncontrado}`);
             const ppalEl = document.getElementById(`ppal-${i}-${idxEncontrado}`);
             if (pistaEl) pistaEl.classList.add('encontrada');
-            if (ppalEl) ppalEl.textContent = state.palabras[idxEncontrado];
+            if (ppalEl) ppalEl.textContent = palabraEncontrada;
             respuestasInteractivas[i] = [...state.encontradas];
         } else {
             // Selección incorrecta, limpiar
@@ -5157,7 +5127,7 @@ async function calificarActividadInteractiva(actividadId) {
                 const totalPal = state?.palabras?.length || 1;
                 if (!encontradas) { feedbackTexto = 'Sin respuesta'; break; }
                 correcto = encontradas === totalPal;
-                puntosPreg = correcto ? 1 : 0;
+                puntosPreg = encontradas / totalPal;
                 feedbackTexto = correcto ? '¡Encontraste todas!' : `Palabras encontradas: ${encontradas}/${totalPal}`;
                 break;
             }
@@ -7571,6 +7541,7 @@ window.seleccionarRelacionarDer = seleccionarRelacionarDer;
 window.dragStartClasificar = dragStartClasificar;
 window.dropClasificar = dropClasificar;
 window.clickClasificarChip = clickClasificarChip;
+window.clickClasificarCategoria = clickClasificarCategoria;
 window.clickSopaCell = clickSopaCell;
 window.actualizarEscrituraLibre = actualizarEscrituraLibre;
 

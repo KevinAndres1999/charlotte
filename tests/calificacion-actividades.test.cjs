@@ -112,6 +112,26 @@ test('otros tipos sin respuesta tampoco reciben puntos', async () => {
     assert.deepEqual(Array.from(saved.detalles, d => d.puntos), [0, 0, 0, 0, 0]);
 });
 
+test('la sopa usa el generador compartido y acredita cada palabra encontrada', async () => {
+    assert.match(source, /import \{ generarSopa, lineaSopa, palabraSeleccionada, normalizarPalabraSopa \} from '\.\/modules\/sopa-letras\.js';/);
+    assert.doesNotMatch(source, /function generarSopaLetras\(/);
+
+    const harness = createHarness(
+        [{ tipo: 'sopa_letras', palabras: ['PAN', 'SAL'] }],
+        {},
+        { window: { _sopaState_0: { palabras: ['PAN', 'SAL'], encontradas: new Set(['PAN']) } } }
+    );
+    await harness.run();
+    assert.equal(harness.result().saved.puntaje, 50);
+    assert.equal(harness.result().saved.detalles[0].puntos, 0.5);
+});
+
+test('clasificar permite elegir la categoría con teclado o clic', () => {
+    assert.match(source, /onclick="clickClasificarCategoria\(\$\{i\}/);
+    assert.match(source, /function clickClasificarCategoria\(/);
+    assert.match(source, /window\.clickClasificarCategoria = clickClasificarCategoria;/);
+});
+
 test('tipos desconocidos y errores al guardar no producen resultados exitosos', async () => {
     const empty = createHarness([]);
     await empty.run();
