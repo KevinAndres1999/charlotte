@@ -69,6 +69,15 @@ test('permite desactivar una actividad con entregas sin modificar sus calificaci
     assert.deepEqual(Object.keys(updated.data), ['activa', 'fechaActualizacion']);
 });
 
+test('la gestión premium conserva búsqueda, filtros y acciones de cada actividad', () => {
+    assert.match(source, /id="buscarGestionActividad"/);
+    assert.match(source, /id="filtroTipoGestionActividad"/);
+    assert.match(source, /id="filtroEstadoGestionActividad"/);
+    assert.match(source, /function renderizarActividadesGestion\(\)/);
+    assert.match(source, /editarActividadDesdeGestion\('\$\{actividad\.id\}', '\$\{actividad\.coleccion\}'\)/);
+    assert.match(source, /eliminarActividadDesdeGestion\('\$\{actividad\.id\}', 'esta actividad', '\$\{actividad\.coleccion\}'\)/);
+});
+
 test('no elimina actividades con entregas', async () => {
     let deleted = false;
     const alerts = [];
