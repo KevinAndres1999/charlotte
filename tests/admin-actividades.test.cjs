@@ -221,6 +221,9 @@ test('respondidos agrupa todas las actividades debajo de un solo estudiante', as
     assert.match(resultados, /Ver actividades/);
     assert.match(resultados, /toggleEstudiante/);
     assert.match(resultados, /totalEl\) totalEl\.textContent = agrupados\.length/);
+    assert.match(resultados, /combinarPerfilUsuario/);
+    assert.match(resultados, /usuario\.name \|\| usuario\.nombre/);
+    assert.match(resultados, /usuario\.programa \|\| usuario\.program/);
 });
 
 test('la navegación principal reúne actividades, respondidos y no respondidos', () => {

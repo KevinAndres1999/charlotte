@@ -128,7 +128,9 @@
             usersSnap.forEach(d => {
                 const u = d.data();
                 const emailKey = (u.email || '').toString().toLowerCase();
-                if (emailKey) usersMap[emailKey] = u;
+                if (!emailKey) return;
+                const actual = usersMap[emailKey] || {};
+                usersMap[emailKey] = combinarPerfilUsuario(actual, { ...u, id: d.id });
             });
 
             const actividadesMap = {};
@@ -165,10 +167,10 @@
                     fechaNorm: fecha,
                     actividadTitulo: actividad.titulo || actividad.nombre || e.actividadTitulo || e.tituloActividad || 'Actividad eliminada',
                     actividadPrograma: actividad.programa || e.programa || 'N/A',
-                    estudianteNombre: usuario.name || e.nombre || e.estudianteNombre || e.estudianteId,
-                    estudiantePrograma: usuario.programa || e.programa || 'N/A',
-                    estudianteSede: usuario.sede || e.sede || 'N/A',
-                    estudianteHorario: usuario.horario || e.horario || 'N/A'
+                    estudianteNombre: usuario.name || usuario.nombre || e.nombre || e.estudianteNombre || e.estudianteId,
+                    estudiantePrograma: usuario.programa || usuario.program || e.programa || 'Sin programa',
+                    estudianteSede: usuario.sede || usuario.campus || e.sede || 'Sin sede',
+                    estudianteHorario: usuario.horario || usuario.schedule || e.horario || 'Sin horario'
                 };
 
                 const clave = JSON.stringify([estudianteIdKey, e.tipo, e.actividadId]);
@@ -409,7 +411,9 @@
             usersSnap.forEach(d => {
                 const u = d.data();
                 const emailKey = (u.email || '').toString().toLowerCase();
-                if (emailKey) usersMap[emailKey] = u;
+                if (!emailKey) return;
+                const actual = usersMap[emailKey] || {};
+                usersMap[emailKey] = combinarPerfilUsuario(actual, { ...u, id: d.id });
             });
 
             const respondieron = new Set();
@@ -599,6 +603,20 @@
     function val(id) {
         const el = document.getElementById(id);
         return el ? el.value : '';
+    }
+
+    function combinarPerfilUsuario(actual, nuevo) {
+        const combinado = { ...actual, ...nuevo };
+        const elegir = campo => nuevo[campo] || actual[campo] || combinado[campo] || '';
+        combinado.name = elegir('name') || elegir('nombre');
+        combinado.nombre = combinado.nombre || combinado.name;
+        combinado.programa = elegir('programa') || elegir('program');
+        combinado.sede = elegir('sede') || elegir('campus');
+        combinado.horario = elegir('horario') || elegir('schedule');
+        combinado.telefono = elegir('telefono') || elegir('phone');
+        combinado.role = elegir('role') || elegir('rol');
+        combinado.status = elegir('status') || elegir('estado');
+        return combinado;
     }
 
     function toggleEstudiante(id, boton) {
