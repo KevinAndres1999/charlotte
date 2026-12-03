@@ -53,6 +53,28 @@ test('normaliza acentos, descarta duplicados y palabras demasiado cortas', () =>
     assert.deepEqual(Array.from(palabras).sort(), ['CAFE', 'PAN']);
 });
 
+test('reconoce sopas antiguas guardadas accidentalmente como selección múltiple', () => {
+    const resolver = {};
+    vm.runInNewContext(
+        extraer(claseSource, 'resolverTipoActividad') +
+        '\nthis.resolverTipoActividad = resolverTipoActividad;',
+        resolver
+    );
+
+    assert.equal(resolver.resolverTipoActividad({
+        tipo: 'multiple',
+        preguntas: [{ pregunta: 'Encuentra los ingredientes', palabras: ['HARINA', 'HUEVOS'] }]
+    }), 'sopa_letras');
+    assert.equal(resolver.resolverTipoActividad({
+        tipo: 'multiple',
+        preguntas: [{ pregunta: 'Resuelve', palabras: [{ palabra: 'PAN', pista: 'Alimento' }] }]
+    }), 'crucigrama');
+    assert.equal(resolver.resolverTipoActividad({
+        tipo: 'multiple',
+        preguntas: [{ pregunta: 'Elige', opciones: ['A', 'B'] }]
+    }), 'multiple');
+});
+
 test('lineaSopa solo acepta líneas rectas y palabraSeleccionada reconoce el sentido inverso', () => {
     const grid = [['P', 'A', 'N'], ['X', 'O', 'Y'], ['Z', 'W', 'Q']];
     const linea = lineaSopa(grid, { fila: 0, col: 0 }, { fila: 0, col: 2 });
@@ -194,7 +216,7 @@ function crearCalificador(clase) {
         currentClaseInteractivaViewing: clase
     };
     vm.runInNewContext(
-        ['normalizarCategoria', 'normalizarRespuestaTexto', 'puntajePregunta', 'calcularNotaClase']
+        ['resolverTipoActividad', 'normalizarCategoria', 'normalizarRespuestaTexto', 'puntajePregunta', 'calcularNotaClase']
             .map(nombre => extraer(claseSource, nombre)).join('\n') +
         '\nthis.api = { puntajePregunta, calcularNotaClase };',
         contexto

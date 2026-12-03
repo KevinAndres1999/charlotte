@@ -410,7 +410,8 @@ function paginaActividadHtml(seccion, indice) {
     if (!actividad) {
         return `<div class="ci-empty"><i class="fas fa-book-open"></i><p>Esta lección no tiene actividad. Pasa a la siguiente página.</p></div>${numeroPagina}`;
     }
-    const tipo = TIPOS_ACTIVIDAD[actividad.tipo] || { label: 'Actividad', icon: 'fa-puzzle-piece' };
+    const tipoActividad = resolverTipoActividad(actividad);
+    const tipo = TIPOS_ACTIVIDAD[tipoActividad] || { label: 'Actividad', icon: 'fa-puzzle-piece' };
     return `
         <div class="ci-activity">
             <span class="ci-type-chip"><i class="fas ${tipo.icon}"></i> ${tipo.label}</span>
@@ -769,6 +770,9 @@ function htmlVerdaderoFalso(preguntas, s) {
 
 function htmlMultiple(preguntas, s) {
     return preguntas.map((pregunta, i) => {
+        if (!Array.isArray(pregunta.opciones) || !pregunta.opciones.length) {
+            return `<div class="ci-q">${cabeceraPregunta(i, pregunta.pregunta)}${estadoHtml('fa-triangle-exclamation', 'Esta pregunta no tiene opciones configuradas.', true)}</div>`;
+        }
         const guardada = respuestasClase()[`${s}-${i}`];
         return `
         <div class="ci-q">
@@ -920,7 +924,7 @@ function renderizarActividad(actividad, seccionIndex) {
     const container = document.getElementById(`actividadContainer-${seccionIndex}`);
     if (!container || !actividad) return;
 
-    const tipo = actividad.tipo;
+    const tipo = resolverTipoActividad(actividad);
     const preguntas = actividad.preguntas || [];
     const crucigramas = [];
     let html = '';
@@ -989,6 +993,22 @@ function renderizarActividad(actividad, seccionIndex) {
             });
         });
     }
+}
+
+function resolverTipoActividad(actividad) {
+    const declarado = String(actividad?.tipo || '').trim();
+    const preguntas = Array.isArray(actividad?.preguntas) ? actividad.preguntas : [];
+    if (!preguntas.length) return declarado;
+
+    if (declarado === 'multiple' && preguntas.every(pregunta =>
+        !Array.isArray(pregunta?.opciones) && Array.isArray(pregunta?.palabras)
+    )) {
+        return preguntas.some(pregunta => pregunta.palabras.some(palabra =>
+            palabra && typeof palabra === 'object' && (palabra.palabra || palabra.respuesta)
+        )) ? 'crucigrama' : 'sopa_letras';
+    }
+
+    return declarado;
 }
 
 /* ---------- Verdadero / Falso ---------- */
@@ -1498,7 +1518,7 @@ async function completarClaseInteractiva() {
     try {
         const clase = currentClaseInteractivaViewing;
         const crucigramaInvalido = (clase?.secciones || []).some(seccion =>
-            seccion.actividad?.tipo === 'crucigrama' && (!(seccion.actividad.preguntas || []).length ||
+            resolverTipoActividad(seccion.actividad) === 'crucigrama' && (!(seccion.actividad.preguntas || []).length ||
                 seccion.actividad.preguntas.some(pregunta => !construirCrucigrama(pregunta)))
         );
         if (crucigramaInvalido) {
@@ -1628,8 +1648,9 @@ function calcularNotaClase() {
         if (!actividad || !preguntas.length) return;
 
         actividades++;
+        const tipo = resolverTipoActividad(actividad);
         const puntaje = preguntas.reduce((acumulado, pregunta, posicion) =>
-            acumulado + puntajePregunta(actividad.tipo, pregunta, respuestas[`${indice}-${posicion}`]), 0);
+            acumulado + puntajePregunta(tipo, pregunta, respuestas[`${indice}-${posicion}`]), 0);
         suma += puntaje / preguntas.length;
     });
 
