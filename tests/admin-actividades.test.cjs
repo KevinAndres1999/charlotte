@@ -99,6 +99,19 @@ test('entregas y detalle usan las tarjetas compactas del rediseño', () => {
     assert.match(source, /entrega-resumen-nota/);
     assert.match(source, /#entregasGrid \.clase-content-grid/);
     assert.match(source, /#entregaActividadInfo \.actividad-description/);
+    assert.match(source, /centro-calificaciones-header/);
+    assert.match(source, /centro-calificaciones-metrica/);
+    assert.doesNotMatch(source, /id="total-entregas"[^>]*class="entregas-stat-value"/);
+});
+
+test('las acciones rápidas de entregas tienen implementaciones funcionales', () => {
+    assert.match(source, /async function marcarComoRevisada\(\)/);
+    assert.doesNotMatch(source, /function marcarComoRevisada\(\) \{\s*alert\('Función próximamente disponible'\)/);
+    assert.match(source, /async function descargarEntrega\(\)/);
+    assert.match(source, /new Blob/);
+    assert.match(source, /async function contactarEstudiante\(\)/);
+    assert.match(source, /https:\/\/wa\.me\//);
+    assert.match(source, /mailto:/);
 });
 
 test('el módulo de usuarios usa la API compat aunque los helpers globales fallen', () => {

@@ -7532,15 +7532,87 @@ Ejemplo:
                         width: fit-content;
                         gap: 0.35rem;
                         padding: 0.4rem;
-                        border: 1px solid var(--gestion-border);
-                        border-bottom: 0;
-                        border-radius: 14px;
+                        margin: 0 auto 1.5rem;
+                        border: 0;
+                        border-radius: 13px;
+                        background: #fff;
+                        box-shadow: 0 6px 22px rgba(15, 23, 42, 0.08);
+                    }
+                    #tabsActividadesResultados .tab-btn-cuest {
+                        min-width: 175px;
+                        justify-content: center;
+                        border-radius: 9px !important;
+                        padding: 0.78rem 1.35rem !important;
+                    }
+                    #tabActividades {
+                        background: #fff !important;
+                        color: #0a2463 !important;
+                        box-shadow: inset 0 0 0 1px #dce3ec;
+                    }
+                    #tabActividades.active {
+                        background: #0a2463 !important;
+                        color: #fff !important;
+                    }
+                    #tabResultadosActividades.active {
+                        background: #10b981 !important;
+                        color: #fff !important;
+                    }
+                    .centro-calificaciones-shell {
+                        margin-bottom: 1.5rem;
+                        border: 1px solid #d9eee6;
+                        border-radius: 16px;
+                        overflow: hidden;
                         background: #fff;
                         box-shadow: 0 8px 28px rgba(15, 23, 42, 0.08);
                     }
-                    #tabsActividadesResultados .tab-btn-cuest {
-                        border-radius: 10px !important;
-                        padding: 0.8rem 1.35rem !important;
+                    .centro-calificaciones-header {
+                        display: grid;
+                        grid-template-columns: minmax(260px, 1fr) auto;
+                        gap: 2rem;
+                        align-items: center;
+                        padding: 2rem;
+                        background: linear-gradient(135deg, #10b981, #34d399);
+                        color: #fff;
+                    }
+                    .centro-calificaciones-copy h3 {
+                        display: flex;
+                        align-items: center;
+                        gap: 0.75rem;
+                        margin: 0 0 0.45rem;
+                        color: #fff;
+                        font-size: clamp(1.45rem, 2.7vw, 2rem);
+                    }
+                    .centro-calificaciones-copy p { margin: 0; color: rgba(255,255,255,0.92); }
+                    .centro-calificaciones-stats {
+                        display: grid;
+                        grid-template-columns: repeat(3, minmax(120px, 1fr));
+                        gap: 0.75rem;
+                    }
+                    .centro-calificaciones-metrica {
+                        min-width: 120px;
+                        padding: 0.9rem 1rem;
+                        border: 1px solid rgba(255,255,255,0.28);
+                        border-radius: 11px;
+                        background: rgba(255,255,255,0.17);
+                        backdrop-filter: blur(8px);
+                        text-align: center;
+                    }
+                    .centro-calificaciones-metrica strong {
+                        display: block;
+                        font-size: 1.55rem;
+                        line-height: 1;
+                    }
+                    .centro-calificaciones-metrica span {
+                        display: block;
+                        margin-top: 0.4rem;
+                        font-size: 0.72rem;
+                        font-weight: 700;
+                        letter-spacing: 0.04em;
+                        text-transform: uppercase;
+                    }
+                    @media (max-width: 1000px) {
+                        .centro-calificaciones-header { grid-template-columns: 1fr; gap: 1.25rem; }
+                        .centro-calificaciones-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
                     }
                     #actividadesGrid.quiz-builder-section {
                         background: #fff;
@@ -7792,10 +7864,10 @@ Ejemplo:
                         .gestion-result-count { min-width: 0; }
                     }
                     @media (max-width: 640px) {
-                        #entregas-viewer .entregas-stats-premium { grid-template-columns: 1fr; margin-left: 0; margin-right: 0; }
-                        #entregas-viewer .entregas-premium-header { padding: 2rem 1.25rem 4rem; }
                         #tabsActividadesResultados { width: 100%; }
                         #tabsActividadesResultados .tab-btn-cuest { flex: 1; justify-content: center; padding: 0.75rem !important; }
+                        .centro-calificaciones-header { padding: 1.35rem; }
+                        .centro-calificaciones-stats { grid-template-columns: 1fr; }
                         .gestion-actividades-toolbar { grid-template-columns: 1fr; }
                         .gestion-grupo-items { grid-template-columns: 1fr; }
                         .gestion-grupo-header { align-items: flex-start; }
@@ -8000,39 +8072,24 @@ Ejemplo:
                 </div><!-- Fin del panelResultadosActividades -->
 
                 <!-- Panel de Estadísticas Premium -->
-                <div class="quiz-builder-section" style="border-radius: 24px; overflow: visible; box-shadow: 0 25px 80px rgba(0,0,0,0.1); padding-bottom: 1rem;">
-                    <div class="entregas-premium-header">
-                        <h3><i class="fas fa-clipboard-check"></i> Centro de Calificaciones</h3>
-                        <p>Gestiona, revisa y califica las entregas de actividades de tus estudiantes</p>
-                    </div>
-
-                    <!-- Estadísticas Premium -->
-                    <div class="entregas-stats-premium">
-                        <div class="entregas-stat-card total">
-                            <div class="entregas-stat-content">
-                                <div>
-                                    <h3 class="entregas-stat-value" id="total-entregas">0</h3>
-                                    <p class="entregas-stat-label">Total Entregas</p>
-                                </div>
-                                <div class="entregas-stat-icon blue"><i class="fas fa-inbox"></i></div>
-                            </div>
+                <div class="centro-calificaciones-shell">
+                    <div class="centro-calificaciones-header">
+                        <div class="centro-calificaciones-copy">
+                            <h3><i class="fas fa-clipboard-check"></i> Centro de Calificaciones</h3>
+                            <p>Gestiona, revisa y califica las entregas de actividades de tus estudiantes</p>
                         </div>
-                        <div class="entregas-stat-card pendiente">
-                            <div class="entregas-stat-content">
-                                <div>
-                                    <h3 class="entregas-stat-value" id="pendientes-entregas">0</h3>
-                                    <p class="entregas-stat-label">Pendientes</p>
-                                </div>
-                                <div class="entregas-stat-icon yellow"><i class="fas fa-hourglass-half"></i></div>
+                        <div class="centro-calificaciones-stats" aria-label="Resumen de entregas">
+                            <div class="centro-calificaciones-metrica">
+                                <strong id="total-entregas">0</strong>
+                                <span>Total entregas</span>
                             </div>
-                        </div>
-                        <div class="entregas-stat-card calificada">
-                            <div class="entregas-stat-content">
-                                <div>
-                                    <h3 class="entregas-stat-value" id="calificadas-entregas">0</h3>
-                                    <p class="entregas-stat-label">Calificadas</p>
-                                </div>
-                                <div class="entregas-stat-icon green"><i class="fas fa-check-double"></i></div>
+                            <div class="centro-calificaciones-metrica">
+                                <strong id="pendientes-entregas">0</strong>
+                                <span>Pendientes</span>
+                            </div>
+                            <div class="centro-calificaciones-metrica">
+                                <strong id="calificadas-entregas">0</strong>
+                                <span>Calificadas</span>
                             </div>
                         </div>
                     </div>
@@ -24375,17 +24432,105 @@ REGLAS ESTRICTAS:
             document.getElementById('respuestaComentariosInput').value = '';
         }
 
-        // Funciones placeholder para acciones rápidas de entregas
-        function marcarComoRevisada() {
-            alert('Función próximamente disponible');
+        function entregaActualDetalle() {
+            const entrega = entregasData[currentEntregaIndex];
+            if (!entrega) {
+                alert('Selecciona una entrega primero.');
+                return null;
+            }
+            return entrega;
         }
 
-        function descargarEntrega() {
-            alert('Función próximamente disponible');
+        async function marcarComoRevisada() {
+            const entrega = entregaActualDetalle();
+            if (!entrega) return;
+            if (!confirm('¿Marcar esta entrega como revisada sin asignar una nota nueva?')) return;
+            try {
+                const fechaRevision = new Date();
+                await updateDoc(doc(db, entrega.coleccion, entrega.id), {
+                    revisadaPorDocente: true,
+                    requiereRevision: false,
+                    revisadaSinNota: true,
+                    fechaRevision: fechaRevision,
+                    fechaActualizacion: fechaRevision
+                });
+                Object.assign(entrega, {
+                    revisadaPorDocente: true,
+                    requiereRevision: false,
+                    revisadaSinNota: true
+                });
+                document.getElementById('entregaEstado').textContent = CharlotteCalificaciones.actividadNota(entrega) !== null ? 'Calificada' : 'Revisada';
+                const icono = document.getElementById('entregaEstadoIcon');
+                icono.className = 'entrega-stat-mini-icon estado calificada';
+                icono.innerHTML = '<i class="fas fa-eye"></i>';
+                alert('Entrega marcada como revisada.');
+            } catch (error) {
+                console.error('Error marcando entrega como revisada:', error);
+                alert('No se pudo marcar la entrega como revisada.');
+            }
         }
 
-        function contactarEstudiante() {
-            alert('Función próximamente disponible');
+        async function descargarEntrega() {
+            const entrega = entregaActualDetalle();
+            if (!entrega) return;
+            try {
+                const origen = await getDoc(doc(db, entrega.coleccion, entrega.id));
+                if (!origen.exists) throw new Error('La entrega ya no existe.');
+                const datos = origen.data();
+                const urlArchivo = datos.archivoUrl || datos.urlArchivo || datos.url;
+                if (urlArchivo) {
+                    window.open(urlArchivo, '_blank', 'noopener,noreferrer');
+                    return;
+                }
+
+                const detalles = datos.historialIntentos?.at(-1)?.detalles || datos.detalles || [];
+                const lineas = [
+                    `Entrega: ${datos.actividadTitulo || datos.titulo || 'Actividad'}`,
+                    `Estudiante: ${datos.nombre || datos.estudianteId || 'Sin identificar'}`,
+                    `Calificación: ${CharlotteCalificaciones.actividadNota(datos) ?? 'Pendiente'}`,
+                    `Fecha: ${datos.fechaEntrega || datos.fecha || datos.fechaActualizacion || ''}`,
+                    '',
+                    ...detalles.map((detalle, indice) =>
+                        `Pregunta ${indice + 1}\nRespuesta: ${detalle.respuesta || 'Respuesta histórica no registrada'}\nResultado: ${detalle.feedback || ''}\nPuntos: ${detalle.puntos ?? ''}`
+                    ),
+                    datos.entrega ? `\nEntrega:\n${String(datos.entrega).replace(/<[^>]*>/g, ' ')}` : ''
+                ];
+                const blob = new Blob([lineas.join('\n')], { type: 'text/plain;charset=utf-8' });
+                const enlace = document.createElement('a');
+                enlace.href = URL.createObjectURL(blob);
+                enlace.download = `entrega-${String(datos.estudianteId || datos.id || entrega.id).replace(/[^\w.-]/g, '_')}.txt`;
+                enlace.click();
+                setTimeout(() => URL.revokeObjectURL(enlace.href), 0);
+            } catch (error) {
+                console.error('Error descargando entrega:', error);
+                alert('No se pudo descargar la entrega: ' + error.message);
+            }
+        }
+
+        async function contactarEstudiante() {
+            const entrega = entregaActualDetalle();
+            if (!entrega) return;
+            try {
+                let perfil = { email: entrega.estudianteId || '' };
+                if (perfil.email) {
+                    const usuarios = await getDocs(query(collection(db, 'users'), where('email', '==', perfil.email), limit(1)));
+                    if (!usuarios.empty) perfil = { ...perfil, ...usuarios.docs[0].data() };
+                }
+                const mensaje = `Hola ${perfil.name || 'estudiante'}, te escribimos desde Charlotte sobre tu entrega de "${actividadesData.find(a => a.id === entrega.actividadId)?.titulo || entrega.actividadTitulo || 'tu actividad'}".`;
+                const telefono = normalizarTelefonoWhatsApp(perfil.telefono);
+                if (telefono) {
+                    window.open(`https://wa.me/${telefono}?text=${encodeURIComponent(mensaje)}`, '_blank', 'noopener,noreferrer');
+                    return;
+                }
+                if (perfil.email) {
+                    window.location.href = `mailto:${encodeURIComponent(perfil.email)}?subject=${encodeURIComponent('Revisión de tu actividad en Charlotte')}&body=${encodeURIComponent(mensaje)}`;
+                    return;
+                }
+                alert('El estudiante no tiene teléfono ni correo registrados.');
+            } catch (error) {
+                console.error('Error contactando estudiante:', error);
+                alert('No se pudo abrir el contacto del estudiante.');
+            }
         }
 
         // Funciones placeholder para acciones rápidas de respuestas
