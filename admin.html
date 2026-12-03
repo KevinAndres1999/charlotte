@@ -34,6 +34,10 @@
         const firebaseConfig = window.FIREBASE_CONFIG;
         const app = firebase.initializeApp(firebaseConfig);
         window.db = firebase.firestore();
+        window.db.settings({
+            experimentalForceLongPolling: true,
+            useFetchStreams: false
+        });
         window.auth = firebase.auth();
         window.storage = firebase.storage();
         
@@ -17018,14 +17022,6 @@ Ejemplo:
             }
         }
 
-        // Inicializar la gestión cuando se carga la página
-        document.addEventListener('DOMContentLoaded', function() {
-            // Si estamos en la sección de evaluaciones, cargar el contenido de gestión
-            if (window.location.hash === '#evaluaciones' || document.querySelector('[data-section="evaluaciones"]')) {
-                loadManagementContent();
-            }
-        });
-
         // Alias para mantener compatibilidad
         async function loadEvaluacionesList() {
             await loadManagementContent();
@@ -28027,10 +28023,18 @@ REGLAS ESTRICTAS:
         // =================== FUNCIONES PARA GESTIÓN DE EVALUACIONES ===================
         let evaluacionesManagerData = [];
 
+        let cargaEvaluacionesManager = 0;
         async function loadEvaluacionesManager() {
+            const solicitud = ++cargaEvaluacionesManager;
+            const container = document.getElementById('evaluacionesManagerGrid');
             try {
                 console.log('Cargando evaluaciones para gestión...');
+                if (container) {
+                    container.setAttribute('aria-busy', 'true');
+                    container.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:3rem;color:#64748b;"><i class="fas fa-spinner fa-spin" style="font-size:2rem;"></i><p style="margin-top:1rem;">Cargando evaluaciones...</p></div>';
+                }
                 const snapshot = await getDocs(collection(db, 'evaluaciones'));
+                if (solicitud !== cargaEvaluacionesManager) return;
                 console.log('Evaluaciones encontradas en Firestore:', snapshot.size);
 
                 evaluacionesManagerData = snapshot.docs
@@ -28047,12 +28051,17 @@ REGLAS ESTRICTAS:
                 console.log('📊 loadEvaluacionesManager - evaluacionesManagerData IDs:', evaluacionesManagerData.map(e => e.id));
 
                 console.log(`Total evaluaciones cargadas: ${evaluacionesManagerData.length}`);
-                aplicarFiltrosEvaluaciones();
-                actualizarEstadisticasEvaluaciones();
+                await aplicarFiltrosEvaluaciones();
+                await actualizarEstadisticasEvaluaciones();
 
             } catch (error) {
+                if (solicitud !== cargaEvaluacionesManager) return;
                 console.error('Error loading evaluaciones manager:', error);
-                document.getElementById('evaluacionesManagerGrid').innerHTML = '<p style="color: white;">Error al cargar las evaluaciones</p>';
+                if (container) {
+                    container.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:3rem;background:#fff1f2;border:1px solid #fecdd3;border-radius:12px;color:#9f1239;"><i class="fas fa-circle-exclamation" style="font-size:2rem;"></i><h3>No se pudieron cargar las evaluaciones</h3><p>${error?.code === 'permission-denied' ? 'La sesión no tiene permisos. Inicia sesión nuevamente.' : 'Falló la conexión con Firestore. Vuelve a intentarlo.'}</p><button type="button" onclick="loadEvaluacionesManager()" style="margin-top:1rem;padding:.7rem 1.2rem;border:0;border-radius:8px;background:#0a2463;color:white;font-weight:600;cursor:pointer;"><i class="fas fa-rotate-right"></i> Reintentar</button></div>`;
+                }
+            } finally {
+                if (solicitud === cargaEvaluacionesManager) container?.removeAttribute('aria-busy');
             }
         }
 
