@@ -15,6 +15,8 @@
     <script src="https://www.gstatic.com/firebasejs/10.7.0/firebase-firestore-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.7.0/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.7.0/firebase-storage-compat.js"></script>
+    <script defer src="js/drive-archivos.js"></script>
+    <script defer src="js/drive-tareas.js"></script>
     <script defer src="js/admin/drive-conexion.js"></script>
     <!-- FFmpeg.wasm para compresión de videos -->
     <script src="https://unpkg.com/@ffmpeg/ffmpeg@0.12.6/dist/umd/ffmpeg.js"></script>
@@ -7100,6 +7102,14 @@ Ejemplo:
                                         <input type="url" id="actividadUrl" placeholder="https://drive.google.com/..." title="Enlace a material adicional">
                                         <small style="color: #666; display: block; margin-top: 0.5rem; font-size: 0.85rem;">💡 Puedes agregar múltiples enlaces separados por comas</small>
                                     </div>
+                                    <div class="actividades-form-group">
+                                        <label for="actividadArchivo">Archivo de la tarea (opcional)</label>
+                                        <input type="file" id="actividadArchivo">
+                                        <small>Un archivo de hasta 25 MB. Se guarda en el Drive conectado, con acceso restringido a los estudiantes asignados.</small>
+                                        <p id="actividadArchivoProgreso" role="status" aria-live="polite"></p>
+                                        <button type="button" class="btn-primary" id="tareasSincronizar">Sincronizar permisos de tareas</button>
+                                        <p id="tareasSincronizacionEstado" role="status" aria-live="polite"></p>
+                                    </div>
                                 </div>
                             </div>
 
@@ -12952,8 +12962,21 @@ Ejemplo:
                         });
                     }
 
+                    const archivo = document.getElementById('actividadArchivo').files[0];
+                    const progreso = document.getElementById('actividadArchivoProgreso');
+                    const boton = actividadForm.querySelector('button[type="submit"]');
+                    if (archivo && (!archivo.size || archivo.size > 25 * 1024 * 1024)) return alert('Selecciona un archivo de hasta 25 MB.');
+                    let adjunto = null;
+                    let creada = false;
+                    boton.disabled = true;
+                    progreso.textContent = '';
                     try {
-                        await addDoc(collection(db, 'activities'), {
+                        const actividadRef = collection(db, 'activities').doc();
+                        if (archivo) {
+                            adjunto = await window.CharlotteTareas.upload(archivo, { kind: 'tarea', activityId: actividadRef.id },
+                                message => { progreso.textContent = message; });
+                        }
+                        await actividadRef.set({
                             titulo: title,
                             objetivos: objetivos || null,
                             dificultad: dificultad || 'intermedio',
@@ -12962,6 +12985,7 @@ Ejemplo:
                             rubricaAutomatica,
                             materiales: materiales || null,
                             archivoUrl: url || null,
+                            ...(adjunto ? { adjuntoDrive: adjunto } : {}),
                             programa: programa,
                             modulo: modulo,
                             sedes: sedes.length > 0 ? sedes : null,
@@ -12971,9 +12995,24 @@ Ejemplo:
                             fechaRegistro: new Date().toISOString(),
                             tipo: 'actividad'
                         });
+                        creada = true;
+                        let pendientes = false;
+                        if (adjunto) {
+                            try {
+                                await window.CharlotteTareas.confirm(adjunto.id);
+                                progreso.textContent = 'Sincronizando acceso a la tarea...';
+                                const report = await window.CharlotteTareas.sync();
+                                pendientes = Boolean(report.busy || report.pending || report.errors?.length);
+                            } catch (error) {
+                                console.error('Actividad guardada; confirmación o permisos pendientes:', error);
+                                pendientes = true;
+                            }
+                        }
 
-                        alert('Actividad creada exitosamente');
+                        const mensaje = pendientes ? 'Actividad creada. Hay permisos pendientes; se reintentarán automáticamente.' : 'Actividad creada exitosamente';
+                        alert(mensaje);
                         actividadForm.reset();
+                        progreso.textContent = mensaje;
                         
                         // Limpiar selecciones de checkboxes
                         document.querySelectorAll('input[name="actividadSedes"]').forEach(cb => cb.checked = false);
@@ -12987,8 +13026,19 @@ Ejemplo:
                         loadDashboardStats();
                         loadActividadesList();
                     } catch (error) {
-                        console.error('Error:', error);
-                        alert('Error al crear actividad');
+                        console.error('Error al crear actividad:', error);
+                        let mensaje = 'Error al crear actividad: ' + error.message;
+                        if (adjunto && !creada) {
+                            try { await window.CharlotteTareas.discard(adjunto.id); }
+                            catch (cleanupError) {
+                                console.error('No se pudo limpiar el adjunto de la actividad:', cleanupError);
+                                mensaje += ' No se pudo retirar el archivo pendiente; informa a administración.';
+                            }
+                        }
+                        progreso.textContent = mensaje;
+                        alert(mensaje);
+                    } finally {
+                        boton.disabled = false;
                     }
                 });
             }
@@ -17668,6 +17718,11 @@ Ejemplo:
                     `;
 
                     document.getElementById('entregaModal').style.display = 'block';
+                    if (entrega.adjuntoDrive) {
+                        const container = document.createElement('div');
+                        document.querySelector('#modalBody .entrega-contenido').appendChild(container);
+                        window.CharlotteTareas.render(container, { kind: 'entrega', submissionId: entregaId });
+                    }
                 }
             } catch (error) {
                 console.error('Error loading entrega detail:', error);
@@ -23424,6 +23479,24 @@ REGLAS ESTRICTAS:
                         </div>`;
                     }).join('')
                     : 'Sin contenido entregado');
+                if (coleccion === 'entregas' && entrega.adjuntoDrive) {
+                    const container = document.createElement('div');
+                    document.getElementById('entregaContenido').appendChild(container);
+                    window.CharlotteTareas.render(container, { kind: 'entrega', submissionId: entregaId });
+                }
+                if (coleccion === 'entregas') {
+                    (entrega.historialIntentos || []).forEach((attempt, index) => {
+                        if (!attempt.adjuntoDrive) return;
+                        const button = document.createElement('button');
+                        button.type = 'button';
+                        button.className = 'btn-primary';
+                        button.textContent = `Abrir archivo del intento anterior ${index + 1}`;
+                        button.addEventListener('click', () => window.CharlotteTareas.open({
+                            kind: 'entrega', submissionId: entregaId, attachmentId: attempt.adjuntoDrive.id
+                        }));
+                        document.getElementById('entregaContenido').appendChild(button);
+                    });
+                }
                 
                 // Actualizar navegación
                 document.getElementById('prevEntregaBtn').style.display = currentEntregaIndex > 0 ? 'block' : 'none';
@@ -24496,6 +24569,10 @@ REGLAS ESTRICTAS:
                 const origen = await getDoc(doc(db, entrega.coleccion, entrega.id));
                 if (!origen.exists) throw new Error('La entrega ya no existe.');
                 const datos = origen.data();
+                if (entrega.coleccion === 'entregas' && datos.adjuntoDrive) {
+                    await window.CharlotteTareas.open({ kind: 'entrega', submissionId: entrega.id });
+                    return;
+                }
                 const urlArchivo = datos.archivoUrl || datos.urlArchivo || datos.url;
                 if (urlArchivo) {
                     window.open(urlArchivo, '_blank', 'noopener,noreferrer');

@@ -204,6 +204,7 @@ test('el panel muestra configuración pendiente y envía la sesión solo al serv
             };
         }
     };
+    vm.runInNewContext(fs.readFileSync(new URL('../js/drive-archivos.js', import.meta.url), 'utf8'), context);
     vm.runInNewContext(source, context);
     await check.click();
     assert.match(status.textContent, /DRIVE_OAUTH_CLIENT_SECRET/);

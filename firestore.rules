@@ -26,6 +26,39 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
+    function isTeachingStaff() {
+      return isAuthenticated()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && isPrivilegedRole(get(/databases/$(database)/documents/users/$(request.auth.uid)).data);
+    }
+
+    function trustedSubmissionEmail() {
+      let profile = /databases/$(database)/documents/users/$(request.auth.uid);
+      return request.auth.token.get('email', null) is string
+        && (request.auth.token.get('email_verified', false) == true
+          || (exists(profile)
+            && get(profile).data.get('email', '') == request.auth.token.email.lower()
+            && get(profile).data.get('status', '') in ['active', 'cursando', 'activo', 'approved', 'aprobado']));
+    }
+
+    function ownsSubmission(data) {
+      return isAuthenticated() && (
+        data.get('estudianteUid', '') == request.auth.uid
+        || (trustedSubmissionEmail()
+          && data.get('estudianteId', '') == request.auth.token.email.lower())
+      );
+    }
+
+    function validSubmissionOwner(data, document) {
+      return isAuthenticated()
+        && request.auth.token.get('email', null) is string
+        && data.get('estudianteUid', request.auth.uid) == request.auth.uid
+        && data.get('estudianteId', '') == request.auth.token.email.lower()
+        && data.get('actividadId', null) is string
+        && document == data.actividadId + '-' + request.auth.token.email.lower()
+        && data.get('reintentoPermitido', false) == false;
+    }
+
     function verifiedProjectUser() {
       return isAuthenticated()
         && request.auth.token.get('email', null) is string
@@ -115,7 +148,7 @@ service cloud.firestore {
     match /clases/{claseId}/materiales/{document} { allow read: if isAuthenticated(); allow write: if isAuthenticated(); }
 
     // ACTIVIDADES
-    match /activities/{document} { allow read: if true; allow write: if isAuthenticated(); }
+    match /activities/{document} { allow read: if true; allow write: if isAdminUser(); }
     match /actividades_interactivas/{document} { allow read: if true; allow write: if isAuthenticated(); }
     match /clasesInteractivas/{document} { allow read: if isAuthenticated(); allow write: if isAuthenticated(); }
     match /clasesInteractivasProgreso/{document} { allow read: if isAuthenticated(); allow write: if isAuthenticated(); }
@@ -156,7 +189,18 @@ service cloud.firestore {
     }
 
     // ENTREGAS Y CALIFICACIONES
-    match /entregas/{document} { allow read, write: if isAuthenticated(); }
+    match /entregas/{document} {
+      allow get: if isTeachingStaff() || (isAuthenticated()
+        && (!exists(/databases/$(database)/documents/entregas/$(document)) || ownsSubmission(resource.data)));
+      allow list: if isTeachingStaff() || ownsSubmission(resource.data);
+      allow create: if isTeachingStaff() || validSubmissionOwner(request.resource.data, document);
+      allow update: if isTeachingStaff() || (ownsSubmission(resource.data)
+        && validSubmissionOwner(request.resource.data, document)
+        && request.resource.data.actividadId == resource.data.actividadId
+        && request.resource.data.estudianteId == resource.data.estudianteId
+        && (resource.data.get('calificada', false) != true || resource.data.get('reintentoPermitido', false) == true));
+      allow delete: if isTeachingStaff();
+    }
     match /entregas_interactivas/{document} { allow read, write: if isAuthenticated(); }
     match /calificaciones_modulos/{document} { allow read, write: if isAuthenticated(); }
     // Notas de práctica y feria que registra el docente; alimentan las calificaciones automáticas

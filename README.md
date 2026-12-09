@@ -115,6 +115,18 @@ Las sesiones de carga se inician en el servidor con `Origin: https://cursoscharl
 
 Mientras la aplicación OAuth externa esté en modo **Prueba**, Google suele expirar la autorización offline a los siete días para este permiso. Completa la preparación para producción en Google antes de depender de una sincronización desatendida; si se revoca o expira, habrá que reconectar. Netlify Blobs, Functions y Firestore están sujetos a las cuotas de sus planes; no son recursos ilimitados. Mientras existan materiales gestionados, cada revisión lee el padrón y las publicaciones; vigila las lecturas gratuitas de Firestore al crecer el número de estudiantes.
 
+### Tareas y entregas con archivos privados
+
+Se usan las secciones existentes **Actividades** y **Entregas**, con la misma cuenta de Drive conectada en Materiales. Al crear una actividad, administración puede adjuntar un archivo de hasta **25 MB**. El estudiante puede responder con texto, **un archivo de hasta 25 MB**, o ambos. Sin seleccionar un archivo nuevo, un reintento conserva el adjunto anterior.
+
+Los archivos se guardan en una carpeta privada independiente, **Charlotte Tareas y Entregas (privadas)**. El enunciado se comparte solo con estudiantes activos asignados. Las respuestas son privadas: únicamente el autor y administración pueden abrirlas desde Charlotte; no se comparten con sus compañeros. Para subir archivos se requiere el correo verificado de Firebase; el botón **Verificar mi correo** permite enviar el enlace o actualizar la verificación. Para ver un archivo en Drive también se necesita una cuenta de Google asociada a ese correo. La carga no usa la cuota de Drive del estudiante, sino la de la cuenta conectada.
+
+Administración revisa el adjunto desde el detalle de Entregas y puede abrir archivos de intentos anteriores. Cualquier respuesta con adjunto queda pendiente de revisión manual, aunque la actividad tenga rúbrica automática. Se conservan las notas y el historial de reintentos existentes. Una entrega calificada requiere que administración autorice otro intento.
+
+El botón **Sincronizar permisos de tareas**, en el formulario de Actividades, y la función programada `drive-tareas-sync` revisan los permisos por lotes de hasta 20 operaciones, cada 15 minutos. Son independientes de la sincronización de Materiales. Las retiradas de acceso requieren una sincronización correcta y están sujetas a los mismos límites de Google, OAuth, Netlify y Firestore. No se borran automáticamente los archivos de entregas guardadas ni su historial al eliminar una actividad. Las cargas incompletas sin finalizar se limpian después de 24 horas; los archivos finalizados se conservan si no puede confirmarse si Firestore ya guardó la entrega.
+
+Publica también `firestore.rules`: las entregas manuales solo pueden consultarse por su propietario o el personal docente autorizado; los estudiantes no pueden editar las asignaciones de actividades, entregas ajenas ni autorizarse reintentos. Despliega los scripts compartidos y ambas nuevas funciones junto con el sitio.
+
 ### Calificaciones y ponderaciones
 
 En administración, selecciona un programa en Calificaciones y usa los botones de cada módulo para configurar sus categorías y los pesos relativos de sus actividades. Las categorías suman 10 puntos; las actividades asignadas y ya disponibles sin calificar cuentan como cero. El promedio final incluye los cuatro módulos.

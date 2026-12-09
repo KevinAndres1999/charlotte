@@ -154,6 +154,7 @@ function driveUploadContext(options = {}) {
             });
         }
     };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'drive-archivos.js'), 'utf8'), context);
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'admin', 'drive-conexion.js'), 'utf8'), context);
     const file = { name: 'guia.pdf', size: 42, type: 'application/pdf' };
     return { actions, xhrs, file, upload: () => context.window.CharlotteDrive.upload(file, { titulo: 'Guia' }, () => {}) };

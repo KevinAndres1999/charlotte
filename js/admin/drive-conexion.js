@@ -3,44 +3,10 @@
 
     const endpoint = '/.netlify/functions/drive-oauth';
 
-    async function request(options = {}, url = endpoint) {
-        const user = window.auth?.currentUser;
-        if (!user) throw new Error('Inicia sesión como administrador para conectar Drive.');
-        const token = await user.getIdToken();
-        const result = await fetch(url, {
-            ...options,
-            headers: {
-                Authorization: `Bearer ${token}`,
-                'Content-Type': 'application/json'
-            }
-        });
-        if (!(result.headers.get('content-type') || '').includes('application/json')) {
-            throw new Error('La función de conexión de Drive no está disponible. Debe desplegarse en Netlify.');
-        }
-        const data = await result.json();
-        if (!result.ok) throw new Error(data.error || 'No se pudo completar la conexión con Drive.');
-        return data;
-    }
+    const request = (options = {}, url = endpoint) => window.CharlotteArchivos.request(url, options);
 
     function materialRequest(action, data = {}) {
         return request({ method: 'POST', body: JSON.stringify({ action, ...data }) }, '/.netlify/functions/drive-materiales');
-    }
-
-    function sendFile(url, file, onProgress) {
-        if (new URL(url).origin !== 'https://www.googleapis.com') throw new Error('Dirección de carga de Drive inválida.');
-        return new Promise((resolve, reject) => {
-            const xhr = new XMLHttpRequest();
-            xhr.open('PUT', url);
-            xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
-            xhr.upload.onprogress = event => {
-                if (event.lengthComputable) onProgress(`Subiendo a Drive: ${Math.round(event.loaded / event.total * 100)}%`);
-            };
-            xhr.onload = () => xhr.status >= 200 && xhr.status < 300
-                ? resolve() : reject(new Error(`Drive no pudo recibir el archivo (HTTP ${xhr.status}).`));
-            xhr.onerror = () => reject(new Error('Se interrumpió la carga a Drive. Revisa tu conexión e inténtalo nuevamente.'));
-            xhr.onabort = () => reject(new Error('La carga a Drive fue cancelada.'));
-            xhr.send(file);
-        });
     }
 
     async function upload(file, material, onProgress) {
@@ -51,7 +17,7 @@
                 material, nombreArchivo: file.name, bytes: file.size, mimeType: file.type || 'application/octet-stream'
             });
             id = prepared.id;
-            await sendFile(prepared.uploadUrl, file, onProgress);
+            await window.CharlotteArchivos.sendFile(prepared.uploadUrl, file, onProgress);
             onProgress('Publicando material...');
             await materialRequest('publish', { id });
         } catch (error) {

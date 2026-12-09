@@ -42,6 +42,7 @@ try {
     const db = getFirestore(app);
     window.db = db;
     const auth = getAuth(app);
+    window.auth = auth;
     
     // Asignar funciones globales para compatibilidad
     window.db = db;
@@ -6488,6 +6489,7 @@ async function loadActividadDetail(id) {
                                 ${actividad.instrucciones || 'No hay instrucciones específicas.'}
                             </div>
                             ${actividad.archivoUrl ? '<div class="archivo-adjunto"><i class="fas fa-paperclip"></i><a href="' + actividad.archivoUrl + '" target="_blank" class="archivo-link">Descargar archivo adjunto</a></div>' : ''}
+                            ${actividad.adjuntoDrive ? '<div id="actividadArchivoDrive" class="archivo-adjunto"></div>' : ''}
                         </div>
                     </div>
                     
@@ -6496,14 +6498,21 @@ async function loadActividadDetail(id) {
                         <div class="editor-container">
                             <textarea id="entregaEditor" placeholder="Escribe tu entrega aquí..."></textarea>
                         </div>
+                        <div class="archivo-adjunto" style="margin-top:16px;">
+                            <label for="entregaArchivo">Adjuntar respuesta (opcional)</label>
+                            <input type="file" id="entregaArchivo" ${actividad.entrega?.calificada && !actividad.entrega.reintentoPermitido ? 'disabled' : ''}>
+                            <p>Un archivo de hasta 25 MB. Puedes enviar texto, un archivo o ambos. Sin un archivo nuevo, se conserva el adjunto anterior.</p>
+                            <p>Para subir archivos necesitas verificar tu correo de Charlotte. <button type="button" onclick="verificarCorreoTareas()">Verificar mi correo</button></p>
+                            <p id="entregaArchivoProgreso" role="status" aria-live="polite"></p>
+                        </div>
                         <div class="entrega-actions">
                             <button class="btn-modal btn-secondary" onclick="guardarBorrador('${id}')">
                                 <i class="fas fa-save"></i> Guardar Borrador
                             </button>
-                            ${!actividad.entrega || !actividad.entrega.calificada || actividad.entrega.reintentoPermitido ? '<button class="btn-modal btn-primary-modal" onclick="submitEntrega(\'' + id + '\')"><i class="fas fa-paper-plane"></i> Entregar Actividad</button>' : '<div class="entrega-calificada-msg"><i class="fas fa-check-circle"></i> Esta actividad ya ha sido calificada y no se puede modificar.</div>'}
+                            ${!actividad.entrega || !actividad.entrega.calificada || actividad.entrega.reintentoPermitido ? '<button id="enviarEntregaBtn" class="btn-modal btn-primary-modal" onclick="submitEntrega(\'' + id + '\')"><i class="fas fa-paper-plane"></i> Entregar Actividad</button>' : '<div class="entrega-calificada-msg"><i class="fas fa-check-circle"></i> Esta actividad ya ha sido calificada y no se puede modificar.</div>'}
                         </div>
                         <div class="entrega-info">
-                            <small><i class="fas fa-info-circle"></i> Tu entrega se guardará automáticamente cada 10 segundos</small>
+                            <small><i class="fas fa-info-circle"></i> El texto se guarda automáticamente cada 10 segundos. El archivo solo se envía al pulsar Entregar Actividad.</small>
                             <small id="autoguardado-indicator" style="display: block; margin-top: 5px; color: #666; font-weight: 500;">⏳ Preparando autoguardado...</small>
                         </div>
                     </div>
@@ -6511,6 +6520,14 @@ async function loadActividadDetail(id) {
                     ${actividad.entrega ? '<div class="entrega-section"><h3><i class="fas fa-paper-plane"></i> Entrega Enviada</h3><div class="entrega-enviada"><div class="entrega-meta"><span><i class="fas fa-calendar"></i> Enviada: ' + new Date(actividad.entrega.fechaEntrega).toLocaleDateString('es-ES') + '</span><span class="entrega-status ' + (actividad.entrega.calificada && !actividad.entrega.requiereRevision ? 'status-calificada' : 'status-pendiente') + '">' + (actividad.entrega.requiereRevision ? 'Pendiente de revisión' : (actividad.entrega.calificada ? 'Calificada' : 'Pendiente de calificación')) + '</span></div><div class="entrega-contenido">' + actividad.entrega.entrega + '</div>' + (actividad.entrega.calificada ? '<div class="calificacion-section"><h4><i class="fas fa-star"></i> Calificación</h4><div class="calificacion-info"><div class="nota"><span class="nota-label">Nota:</span><span class="nota-value">' + (CharlotteCalificaciones.actividadNota(actividad.entrega) ?? 'Pendiente') + (actividad.entrega.requiereRevision && !actividad.entrega.revisadaPorDocente ? ' (provisional)' : '') + '</span></div>' + (actividad.entrega.comentario ? '<div class="comentario"><span class="comentario-label">Comentario del profesor:</span><div class="comentario-text">' + actividad.entrega.comentario + '</div></div>' : '<div class="comentario"><span class="comentario-label">Comentario del profesor:</span><div class="comentario-text">No hay comentario</div></div>') + '</div></div>' : '') + '</div></div>' : ''}
                 </div>
             `;
+            if (actividad.adjuntoDrive) {
+                window.CharlotteTareas.render(document.getElementById('actividadArchivoDrive'), { kind: 'tarea', activityId: id });
+            }
+            if (actividad.entrega?.adjuntoDrive) {
+                const container = document.createElement('div');
+                document.querySelector('#modalBody .entrega-enviada').appendChild(container);
+                window.CharlotteTareas.render(container, { kind: 'entrega', submissionId: `${id}-${JSON.parse(sessionStorage.getItem('currentUser')).email}` });
+            }
             
             // Clase para subir imágenes como base64 (con compresión)
             class Base64UploadAdapter {
@@ -6814,12 +6831,19 @@ async function submitEntrega(actividadId) {
         return;
     }
     const entrega = entregaEditor.getData().trim();
-    if (!entrega) {
-        alert('Por favor escribe tu entrega');
-        return;
-    }
     const currentUser = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
+    const archivo = document.getElementById('entregaArchivo')?.files[0];
+    const boton = document.getElementById('enviarEntregaBtn');
+    const progreso = document.getElementById('entregaArchivoProgreso');
+    if (archivo && (!archivo.size || archivo.size > 25 * 1024 * 1024)) return alert('Selecciona un archivo de hasta 25 MB.');
+    let adjunto = null;
+    let guardada = false;
+    if (boton) {
+        if (boton.disabled) return;
+        boton.disabled = true;
+    }
     try {
+        if (!currentUser?.email) throw new Error('Inicia sesión antes de enviar tu entrega.');
         // Obtener información de la actividad
         const actividadDoc = await getDoc(doc(db, 'activities', actividadId));
         if (!actividadDoc.exists()) throw new Error('La actividad ya no existe.');
@@ -6828,16 +6852,26 @@ async function submitEntrega(actividadId) {
         // Usar ID compuesto para asegurar unicidad por actividad y estudiante
         const entregaId = `${actividadId}-${currentUser.email}`;
         const entregaRef = doc(db, 'entregas', entregaId);
+        const entregaAnterior = await getDoc(entregaRef);
+        const anterior = entregaAnterior.exists() ? entregaAnterior.data() : null;
+        if (!entrega && !archivo && !anterior?.adjuntoDrive) throw new Error('Escribe tu respuesta o adjunta un archivo.');
+        if (anterior?.calificada && !anterior.reintentoPermitido) throw new Error('Esta entrega ya está calificada y no tiene un reintento autorizado.');
+        if (archivo) {
+            adjunto = await window.CharlotteTareas.upload(archivo, { kind: 'entrega', activityId: actividadId },
+                message => { if (progreso) progreso.textContent = message; });
+        }
         
         const contenido = document.createElement('div');
         contenido.innerHTML = entrega;
         const contieneImagen = !!contenido.querySelector('img, video, audio, iframe, object, embed');
-        const evaluacion = contieneImagen ? null : CharlotteCalificaciones.calificarRubrica(contenido.textContent || '', actividadData.rubricaAutomatica);
+        const evaluacionTexto = contieneImagen ? null : CharlotteCalificaciones.calificarRubrica(contenido.textContent || '', actividadData.rubricaAutomatica);
 
         const entregaGuardada = await runTransaction(db, async transaction => {
             const snap = await transaction.get(entregaRef);
             const anterior = snap.exists() ? snap.data() : null;
             if (anterior?.calificada && !anterior.reintentoPermitido) throw new Error('Esta entrega ya ha sido calificada y no tiene un reintento autorizado.');
+            const archivoAdjunto = adjunto || anterior?.adjuntoDrive || null;
+            const evaluacion = archivoAdjunto ? null : evaluacionTexto;
             const notaAnterior = anterior?.calificacionAutomatica ?? null;
             const revisadaAnterior = anterior?.revisadaPorDocente === true || (!!anterior?.calificada && anterior?.calificacionAutomatica == null && CharlotteCalificaciones.actividadNota(anterior) !== null);
             const reemplazaRevision = revisadaAnterior && evaluacion !== null;
@@ -6847,12 +6881,15 @@ async function submitEntrega(actividadId) {
                 entrega: anterior.entrega || '', fechaEntrega: anterior.fechaEntrega || '',
                 nota: anterior.nota ?? null, calificacion: anterior.calificacion ?? null,
                 fechaCalificacion: anterior.fechaCalificacion ?? null,
-                revisadaPorDocente: revisadaAnterior, comentario: anterior.comentario || ''
+                revisadaPorDocente: revisadaAnterior, comentario: anterior.comentario || '',
+                ...(anterior.adjuntoDrive ? { adjuntoDrive: anterior.adjuntoDrive } : {})
             }] : [];
             const fechaEntrega = new Date().toISOString();
             const datos = {
                 ...anterior,
                 actividadId, estudianteId: currentUser.email, nombre: currentUser.name || '',
+                estudianteUid: window.auth?.currentUser?.uid || anterior?.estudianteUid || null,
+                ...(archivoAdjunto ? { adjuntoDrive: archivoAdjunto } : {}),
                 programa: currentUser.programa || '', entrega, fechaEntrega, fechaActualizacion: fechaEntrega,
                 calificada: revisada || mejor !== null,
                 nota: revisada ? CharlotteCalificaciones.actividadNota(anterior) : mejor,
@@ -6869,20 +6906,48 @@ async function submitEntrega(actividadId) {
             transaction.set(entregaRef, datos);
             return datos;
         });
+        guardada = true;
+        let confirmacionPendiente = false;
+        if (adjunto) {
+            try { await window.CharlotteTareas.confirm(adjunto.id); }
+            catch (error) {
+                console.error('Entrega guardada; confirmación del archivo pendiente:', error);
+                confirmacionPendiente = true;
+            }
+        }
         
         // === BLOQUE 2: LIMPIAR AUTOGUARDADO ===
-        detenerAutoguardado();
-        await limpiarBorrador(actividadId);
+        let borradorPendiente = false;
+        try {
+            detenerAutoguardado();
+            await limpiarBorrador(actividadId);
+        } catch (error) {
+            console.error('Entrega guardada; no se pudo limpiar el borrador:', error);
+            borradorPendiente = true;
+        }
         
         const notaGuardada = CharlotteCalificaciones.actividadNota(entregaGuardada);
-        alert(notaGuardada !== null ? `Entrega enviada. Nota vigente: ${notaGuardada}/100${entregaGuardada.revisadaPorDocente ? ' (revisada por docente)' : ' (provisional)'}. La nueva entrega está pendiente de revisión.` :
-            'Entrega enviada. La calificación está pendiente de revisión docente.');
+        alert((notaGuardada !== null ? `Entrega enviada. Nota vigente: ${notaGuardada}/100${entregaGuardada.revisadaPorDocente ? ' (revisada por docente)' : ' (provisional)'}. La nueva entrega está pendiente de revisión.` :
+            'Entrega enviada. La calificación está pendiente de revisión docente.') +
+            (confirmacionPendiente ? ' El archivo está guardado, pero falta confirmar su registro; informa a administración.' : '') +
+            (borradorPendiente ? ' La entrega está guardada; no se pudo limpiar el borrador anterior.' : ''));
         closeModal();
         // Recargar actividades para actualizar estado
         window.loadActividades();
     } catch (error) {
         console.error('Error submitting entrega:', error);
-        alert('Error al enviar la entrega: ' + error.message);
+        let mensaje = (guardada ? 'La entrega ya está guardada, pero falló una actualización posterior: ' : 'Error al enviar la entrega: ') + error.message;
+        if (adjunto && !guardada) {
+            try { await window.CharlotteTareas.discard(adjunto.id); }
+            catch (cleanupError) {
+                console.error('No se pudo retirar el adjunto pendiente:', cleanupError);
+                mensaje += ' No se pudo retirar el archivo pendiente; informa a administración.';
+            }
+        }
+        if (progreso) progreso.textContent = mensaje;
+        alert(mensaje);
+    } finally {
+        if (boton) boton.disabled = false;
     }
 }
 
@@ -6988,6 +7053,23 @@ async function validateAndFixMaterialUrls() {
 window.openModal = openModal;
 window.closeModal = closeModal;
 window.submitEntrega = submitEntrega;
+window.verificarCorreoTareas = async function () {
+    try {
+        const user = getAuth().currentUser;
+        if (!user) throw new Error('Inicia sesión antes de verificar tu correo.');
+        await reload(user);
+        await user.getIdToken(true);
+        if (user.emailVerified) {
+            alert('Tu correo ya está verificado. Puedes adjuntar tu archivo.');
+        } else {
+            await sendEmailVerification(user);
+            alert('Enviamos un enlace de verificación a tu correo. Ábrelo y vuelve a pulsar Verificar mi correo antes de subir el archivo.');
+        }
+    } catch (error) {
+        console.error('No se pudo verificar el correo para tareas:', error);
+        alert('No se pudo verificar el correo: ' + error.message);
+    }
+};
 window.submitCuestionario = submitCuestionario;
 window.setViewMode = setViewMode;
 window.filterByCategory = filterByCategory;

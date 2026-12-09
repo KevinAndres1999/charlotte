@@ -175,30 +175,44 @@ test('no inventa notas para respuestas abiertas sin criterios y respeta el lími
     assert.equal(limited.result().alerts.length, 1);
 });
 
-function createManualHarness({ criterios = ['higiene', 'herramientas'], texto = 'Higiene', imagen = false, previous = null } = {}) {
+function createManualHarness({ criterios = ['higiene', 'herramientas'], texto = 'Higiene', imagen = false, previous = null,
+    file = null, saveError = false, confirmError = false, draftError = false } = {}) {
     const start = source.indexOf('async function submitEntrega(');
     const end = source.indexOf('async function submitCuestionario(', start);
     let saved;
     const alerts = [];
+    const uploads = [];
     const context = {
         entregaEditor: { getData: () => texto },
         sessionStorage: { getItem: () => JSON.stringify({ email: 'estudiante@example.test', programa: 'Belleza Integral' }) },
         localStorage: { removeItem() {} },
-        document: { createElement: () => ({ innerHTML: '', textContent: texto, querySelector: () => imagen ? {} : null }) },
+        document: {
+            getElementById: id => id === 'entregaArchivo' ? { files: file ? [file] : [] } : null,
+            createElement: () => ({ innerHTML: '', textContent: texto, querySelector: () => imagen ? {} : null })
+        },
         CharlotteCalificaciones: globalThis.CharlotteCalificaciones,
         db: {}, doc: (...args) => args,
-        getDoc: async () => ({ exists: () => true, data: () => ({ titulo: 'Actividad', rubricaAutomatica: criterios }) }),
-        runTransaction: async (_db, callback) => callback({
-            get: async () => ({ exists: () => !!previous, data: () => previous }),
-            set: (_ref, value) => { saved = value; }
-        }),
-        detenerAutoguardado() {}, limpiarBorrador: async () => {}, closeModal() {},
-        window: { loadActividades() {} },
+        getDoc: async ref => ref[1] === 'activities'
+            ? ({ exists: () => true, data: () => ({ titulo: 'Actividad', rubricaAutomatica: criterios }) })
+            : ({ exists: () => !!previous, data: () => previous }),
+        runTransaction: async (_db, callback) => {
+            if (saveError) throw new Error('transaction failed');
+            return callback({
+                get: async () => ({ exists: () => !!previous, data: () => previous }),
+                set: (_ref, value) => { saved = value; }
+            });
+        },
+        detenerAutoguardado() {}, limpiarBorrador: async () => { if (draftError) throw new Error('draft cleanup failed'); }, closeModal() {},
+        window: { loadActividades() {}, auth: { currentUser: { uid: 'student' } }, CharlotteTareas: {
+            upload: async () => { uploads.push('upload'); return { id: 'attachment', nombreArchivo: 'respuesta.pdf', bytes: file.size }; },
+            confirm: async () => { uploads.push('confirm'); if (confirmError) throw new Error('confirm failed'); },
+            discard: async () => { uploads.push('discard'); }
+        } },
         alert: message => alerts.push(message),
         console: { error() {} }
     };
     vm.runInNewContext(source.slice(start, end), context);
-    return { run: () => context.submitEntrega('a'), result: () => ({ saved, alerts }) };
+    return { run: () => context.submitEntrega('a'), result: () => ({ saved, alerts, uploads }) };
 }
 
 test('entrega manual guarda nota provisional de rúbrica y deja imágenes pendientes', async () => {
@@ -234,6 +248,51 @@ test('una nueva entrega sin evaluación automática conserva la nota histórica 
     assert.equal(harness.result().saved.nota, 30);
     assert.equal(harness.result().saved.revisadaPorDocente, true);
     assert.equal(harness.result().saved.requiereRevision, true);
+});
+
+test('permite entregar solo un archivo de 25 MB y exige revisión aunque haya rúbrica automática', async () => {
+    const harness = createManualHarness({ texto: '', file: { size: 25 * 1024 * 1024 } });
+    await harness.run();
+    const { saved, uploads } = harness.result();
+    assert.equal(saved.adjuntoDrive.id, 'attachment');
+    assert.equal(saved.estudianteUid, 'student');
+    assert.equal(saved.nota, null);
+    assert.equal(saved.requiereRevision, true);
+    assert.deepEqual(uploads, ['upload', 'confirm']);
+});
+
+test('rechaza archivos mayores de 25 MB antes de subir y conserva el archivo del intento anterior', async () => {
+    const large = createManualHarness({ file: { size: 25 * 1024 * 1024 + 1 } });
+    await large.run();
+    assert.equal(large.result().saved, undefined);
+    assert.deepEqual(large.result().uploads, []);
+    assert.match(large.result().alerts[0], /25 MB/);
+    const previous = { adjuntoDrive: { id: 'old-file' }, entrega: '', nota: 60, calificada: true,
+        revisadaPorDocente: true, reintentoPermitido: true };
+    const retry = createManualHarness({ previous, file: { size: 42 } });
+    await retry.run();
+    assert.equal(retry.result().saved.historialIntentos[0].adjuntoDrive.id, 'old-file');
+    assert.equal(retry.result().saved.nota, 60);
+});
+
+test('retira un archivo si no se guardó la entrega, pero nunca borra una entrega ya guardada por un fallo de confirmación', async () => {
+    const failed = createManualHarness({ file: { size: 42 }, saveError: true });
+    await failed.run();
+    assert.deepEqual(failed.result().uploads, ['upload', 'discard']);
+    const confirmed = createManualHarness({ file: { size: 42 }, confirmError: true });
+    await confirmed.run();
+    assert.deepEqual(confirmed.result().uploads, ['upload', 'confirm']);
+    assert.equal(confirmed.result().saved.adjuntoDrive.id, 'attachment');
+    assert.match(confirmed.result().alerts[0], /falta confirmar/);
+});
+
+test('un fallo limpiando el borrador no presenta una entrega guardada como fallida ni borra su archivo', async () => {
+    const harness = createManualHarness({ file: { size: 42 }, draftError: true });
+    await harness.run();
+    assert.deepEqual(harness.result().uploads, ['upload', 'confirm']);
+    assert.ok(harness.result().saved.adjuntoDrive);
+    assert.match(harness.result().alerts[0], /Entrega enviada/);
+    assert.match(harness.result().alerts[0], /no se pudo limpiar el borrador/);
 });
 
 test('reintento interactivo reemplaza nota revisada con la nueva nota y guarda la revisión anterior', async () => {

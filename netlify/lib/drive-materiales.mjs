@@ -1,9 +1,10 @@
 import crypto from 'node:crypto';
 import {
-    privateStore, getDriveAccessToken, firebaseDocuments, failure, ORIGIN
+    privateStore, getDriveAccessToken, failure
 } from '../functions/drive-oauth.mjs';
+import { createFirestoreApi } from './firebase-documentos.mjs';
+import { createDriveApi, validateDriveFile, restrictedDriveFolder, verifyDriveFile, beginDriveUpload, reconcileDriveReaders } from './drive-archivos.mjs';
 
-const API = 'https://www.googleapis.com/drive/v3';
 const FIELDS = ['email', 'role', 'rol', 'status', 'programa', 'sede', 'horario'];
 const ACTIVE = new Set(['active', 'cursando', 'activo', 'approved', 'aprobado']);
 const STUDENTS = new Set(['student', 'estudiante', 'user']);
@@ -37,21 +38,6 @@ export function eligibleEmails(users, material, now = Date.now()) {
     })).map(([email]) => email);
 }
 
-function decode(value) {
-    if ('stringValue' in value) return value.stringValue;
-    if ('timestampValue' in value) return value.timestampValue;
-    if ('booleanValue' in value) return value.booleanValue;
-    if ('integerValue' in value) return Number(value.integerValue);
-    if ('doubleValue' in value) return value.doubleValue;
-    if ('arrayValue' in value) return (value.arrayValue.values || []).map(decode);
-    return null;
-}
-
-function documentData(document) {
-    return { ...Object.fromEntries(Object.entries(document.fields || {}).map(([key, value]) => [key, decode(value)])),
-        id: document.name.split('/').pop() };
-}
-
 function encode(value) {
     if (Array.isArray(value)) return { arrayValue: { values: value.map(encode) } };
     if (typeof value === 'boolean') return { booleanValue: value };
@@ -68,11 +54,7 @@ export function validateUpload(body) {
         [...data.sedes, ...data.horarios].some(value => !text(value) || text(value).length > 100)) {
         throw failure(400, 'Revisa título, descripción, tipo, programa, sedes y horarios.');
     }
-    if (!text(body.nombreArchivo) || body.nombreArchivo.length > 255 || /[\u0000-\u001f]/.test(body.nombreArchivo) ||
-        !Number.isSafeInteger(body.bytes) || body.bytes <= 0 ||
-        typeof body.mimeType !== 'string' || !/^[\w.+-]+\/[\w.+-]+$/.test(body.mimeType)) {
-        throw failure(400, 'El archivo debe tener un nombre, tamaño y formato válidos.');
-    }
+    validateDriveFile(body);
     return {
         titulo: text(data.titulo), descripcion: text(data.descripcion), programa: text(data.programa), tipo: data.tipo,
         sedes: [...new Set(data.sedes.map(text))], horarios: [...new Set(data.horarios.map(text))]
@@ -83,7 +65,10 @@ export function createService({
     env = process.env, http = (...args) => fetch(...args),
     getStore = privateStore, now = Date.now
 } = {}) {
-    let store, connection, accessToken;
+    let store, connection, accessToken, drive, permissions;
+    const firebase = createFirestoreApi({ env, http });
+    const firestore = firebase.request;
+    const listDocuments = firebase.list;
     async function init() {
         if (!env.FIREBASE_API_KEY || !env.FIREBASE_PROJECT_ID || !env.DRIVE_OAUTH_CLIENT_SECRET) {
             throw failure(503, 'Falta configurar Drive o Firebase en Netlify.');
@@ -92,78 +77,11 @@ export function createService({
         connection = await store.get('connection', { type: 'json' });
         if (!connection) throw failure(409, 'Conecta Google Drive antes de subir materiales.');
         accessToken = await getDriveAccessToken(connection, env.DRIVE_OAUTH_CLIENT_SECRET, http);
+        ({ drive, permissions } = createDriveApi({ http, accessToken }));
     }
 
-    async function drive(path, options = {}) {
-        const result = await http(`${API}${path}`, {
-            ...options, signal: AbortSignal.timeout(8000),
-            headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' }
-        });
-        if (!result.ok && !(options.method === 'DELETE' && result.status === 404)) {
-            const details = (result.headers.get('content-type') || '').includes('application/json') ? await result.json() : null;
-            const reason = text(details?.error?.message).slice(0, 500);
-            throw failure(502, `Drive no pudo completar la operación (HTTP ${result.status}). ${reason || 'Revisa espacio, autorización y permisos.'}`);
-        }
-        return result.status === 204 || result.status === 404 ? null : result.json();
-    }
-
-    async function permissions(fileId) {
-        const result = [];
-        let next = '';
-        do {
-            const query = new URLSearchParams({ pageSize: '100', fields: 'permissions(id,type,role,emailAddress),nextPageToken' });
-            if (next) query.set('pageToken', next);
-            const page = await drive(`/files/${encodeURIComponent(fileId)}/permissions?${query}`);
-            result.push(...(page.permissions || []));
-            next = page.nextPageToken || '';
-        } while (next);
-        return result;
-    }
-
-    async function folder() {
-        let data = await store.get('materials-folder', { type: 'json' });
-        if (!data) {
-            const created = await drive('/files?fields=id', { method: 'POST', body: JSON.stringify({
-                name: 'Charlotte Materiales (restringidos)', mimeType: 'application/vnd.google-apps.folder'
-            }) });
-            await store.setJSON('materials-folder', { id: created.id }, { onlyIfNew: true });
-            data = await store.get('materials-folder', { type: 'json' });
-        }
-        const info = await drive(`/files/${encodeURIComponent(data.id)}?fields=id,ownedByMe,trashed,mimeType`);
-        if (!info.ownedByMe || info.trashed || info.mimeType !== 'application/vnd.google-apps.folder') {
-            throw failure(409, 'La carpeta de materiales no está disponible en el Drive propietario.');
-        }
-        if ((await permissions(data.id)).some(permission => permission.role !== 'owner')) {
-            throw failure(409, 'La carpeta de materiales debe estar Restringida y sin lectores adicionales. Corrige sus permisos en Drive.');
-        }
-        return data.id;
-    }
-
-    async function firestore(path, options = {}, token) {
-        const url = new URL(`${firebaseDocuments(env)}/${path}`);
-        url.searchParams.set('key', env.FIREBASE_API_KEY);
-        const result = await http(url.href, {
-            ...options, signal: AbortSignal.timeout(8000),
-            headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }
-        });
-        if (result.status === 404 && options.method === 'DELETE') return null;
-        if (!result.ok) throw failure(502, `No se pudieron leer o guardar los datos de materiales (HTTP ${result.status}).`);
-        return result.status === 204 ? null : result.json();
-    }
-
-    async function listDocuments(collection, fields) {
-        const result = [];
-        let next = '';
-        do {
-            const query = new URLSearchParams({ pageSize: '300' });
-            fields.forEach(field => query.append('mask.fieldPaths', field));
-            if (next) query.set('pageToken', next);
-            const page = await firestore(`${collection}?${query}`);
-            result.push(...(page?.documents || []).map(documentData));
-            next = page?.nextPageToken || '';
-        } while (next);
-        return result;
-    }
+    const folder = () => restrictedDriveFolder({ store, drive, permissions,
+        key: 'materials-folder', name: 'Charlotte Materiales (restringidos)' });
 
     async function recordFor(id) {
         if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id)) throw failure(400, 'Material inválido.');
@@ -172,13 +90,7 @@ export function createService({
         return record;
     }
 
-    async function ownedFile(record) {
-        const file = await drive(`/files/${encodeURIComponent(record.fileId)}?fields=id,size,ownedByMe,trashed,appProperties`);
-        if (!file.ownedByMe || file.trashed || file.appProperties?.charlotteMaterialId !== record.id) {
-            throw failure(409, 'El archivo no pertenece a esta publicación o fue retirado de Drive.');
-        }
-        return file;
-    }
+    const ownedFile = record => verifyDriveFile(drive, record, 'charlotteMaterialId');
 
     async function start(body, admin) {
         const material = validateUpload(body);
@@ -190,27 +102,7 @@ export function createService({
         const record = { id, fileId, material, creatorUid: admin.uid, bytes: body.bytes,
             nombreArchivo: body.nombreArchivo, createdAt: now(), phase: 'uploading' };
         await store.setJSON(`materials/${id}`, record);
-        const upload = await http('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable', {
-            method: 'POST', signal: AbortSignal.timeout(8000),
-            headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json', Origin: ORIGIN,
-                'X-Upload-Content-Type': body.mimeType, 'X-Upload-Content-Length': String(body.bytes) },
-            body: JSON.stringify({ id: fileId, name: body.nombreArchivo, mimeType: body.mimeType,
-                parents: [parent], writersCanShare: false, appProperties: { charlotteMaterialId: id } })
-        });
-        const uploadUrl = upload.headers.get('location');
-        if (!upload.ok || !uploadUrl || new URL(uploadUrl).origin !== 'https://www.googleapis.com') {
-            throw failure(502, 'Drive no pudo iniciar la carga del archivo.');
-        }
-        const preflight = await http(uploadUrl, {
-            method: 'OPTIONS', signal: AbortSignal.timeout(8000),
-            headers: { Origin: ORIGIN, 'Access-Control-Request-Method': 'PUT', 'Access-Control-Request-Headers': 'content-type' }
-        });
-        const allowed = name => (preflight.headers.get(name) || '').toLowerCase().split(',').map(value => value.trim());
-        if (!preflight.ok || ![ORIGIN, '*'].includes(preflight.headers.get('access-control-allow-origin')) ||
-            !allowed('access-control-allow-methods').some(value => value === 'put' || value === '*') ||
-            !allowed('access-control-allow-headers').some(value => value === 'content-type' || value === '*')) {
-            throw failure(502, 'Drive no habilitó la carga desde cursoscharlotte.com (CORS). No se publicó el material.');
-        }
+        const uploadUrl = await beginDriveUpload({ http, accessToken, record, mimeType: body.mimeType, parent, marker: 'charlotteMaterialId' });
         return { id, uploadUrl };
     }
 
@@ -246,37 +138,8 @@ export function createService({
 
     async function reconcile(record, material, users, budget) {
         await ownedFile(record);
-        const result = { complete: false, errors: [], grantCursor: record.grantCursor || '' };
-        const allowed = new Set(eligibleEmails(users, material, now()));
-        allowed.delete(emailOf(connection.email));
-        const current = await permissions(record.fileId);
-        const revoke = current.filter(permission => permission.role !== 'owner' &&
-            (permission.type !== 'user' || permission.role !== 'reader' || !allowed.has(emailOf(permission.emailAddress))));
-        for (const permission of revoke) {
-            if (!budget.remaining || now() >= budget.until) return result;
-            await drive(`/files/${encodeURIComponent(record.fileId)}/permissions/${encodeURIComponent(permission.id)}`, { method: 'DELETE' });
-            budget.remaining--;
-        }
-        const existing = new Set(current.filter(permission => permission.type === 'user' && permission.role === 'reader')
-            .map(permission => emailOf(permission.emailAddress)));
-        const missing = [...allowed].filter(email => !existing.has(email)).sort();
-        // Rotar los intentos evita que correos sin cuenta Google bloqueen siempre al mismo grupo.
-        const first = missing.findIndex(email => email > result.grantCursor);
-        const ordered = first > 0 ? [...missing.slice(first), ...missing.slice(0, first)] : missing;
-        for (const email of ordered) {
-            if (!budget.remaining || now() >= budget.until) return result;
-            budget.remaining--;
-            try {
-                await drive(`/files/${encodeURIComponent(record.fileId)}/permissions?sendNotificationEmail=false`, {
-                    method: 'POST', body: JSON.stringify({ type: 'user', role: 'reader', emailAddress: email })
-                });
-            } catch (error) {
-                result.errors.push({ error: `No se pudo dar acceso a ${email}. ${error.status ? error.message : 'Error temporal de conexión; se reintentará.'}` });
-            }
-            result.grantCursor = email;
-        }
-        result.complete = result.errors.length === 0;
-        return result;
+        return reconcileDriveReaders({ drive, permissions, record, emails: eligibleEmails(users, material, now()),
+            ownerEmail: connection.email, budget, now });
     }
 
     async function sync() {
