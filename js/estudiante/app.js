@@ -2579,35 +2579,43 @@ function renderMateriales() {
         return;
     }
 
-    const ahora = new Date();
     container.className = `clases-container grid-view`;
+    const escapeHtml = window.VideoUtils.escapeHtml;
 
-    container.innerHTML = filteredMateriales.map(material => {
+    container.innerHTML = filteredMateriales.map((material, index) => {
         const fecha = material.fecha ? new Date(material.fecha).toLocaleDateString('es-ES') : 'Sin fecha';
         const tipoIcon = material.tipo === 'pdf' ? '📄' : material.tipo === 'docx' ? '📗' : material.tipo === 'video' ? '🎥' : material.tipo === 'link' ? '🔗' : material.tipo === 'imagen' ? '🖼️' : '📎';
         const tamanoText = material.tamano > 0 ? `${material.tamano} MB` : '';
         const isNew = material.fecha && (new Date() - new Date(material.fecha)) < (7 * 24 * 60 * 60 * 1000); // 7 días
+        const archivoDirecto = Boolean(material.storagePath);
+        const urlValida = archivoDirecto ? esUrlArchivoMaterial(material) : isValidUrl(material.url);
+        const tieneVisor = archivoDirecto && ['pdf', 'video', 'imagen'].includes(material.tipo);
 
         return `
-        <div class="clase-card grid-view ${isNew ? 'new' : ''}" data-id="${material.id}">
+        <div class="clase-card grid-view ${isNew ? 'new' : ''}">
             <div class="clase-header">
                 <div class="clase-title">
-                    ${tipoIcon} ${material.titulo}
+                    ${tipoIcon} ${escapeHtml(material.titulo)}
                 </div>
                 <div class="clase-meta">
                     <div class="meta-item"><i class="fas fa-calendar"></i> ${fecha}</div>
-                    ${tamanoText ? `<div class="meta-item"><i class="fas fa-file"></i> ${tamanoText}</div>` : ''}
+                    ${tamanoText ? `<div class="meta-item"><i class="fas fa-file"></i> ${escapeHtml(tamanoText)}</div>` : ''}
+                    ${material.nombreArchivo ? `<div class="meta-item"><i class="fas fa-paperclip"></i> ${escapeHtml(material.nombreArchivo)}</div>` : ''}
                 </div>
             </div>
             <div class="clase-content">
                 <div class="clase-description">
-                    ${material.descripcion || 'Sin descripción'}
+                    ${escapeHtml(material.descripcion || 'Sin descripción')}
                 </div>
                 <div class="clase-actions">
-                    ${material.url && isValidUrl(material.url) ? `
-                        <a href="${material.url}" target="_blank" class="btn-primary-clase" onclick="markAsDownloaded('${material.id}')" ${material.tipo === 'pdf' || material.tipo === 'docx' || material.tipo === 'video' ? 'rel="noopener noreferrer"' : ''}>
+                    ${urlValida && tieneVisor ? `
+                        <button type="button" class="btn-primary-clase" onclick="abrirMaterial(${index})">
+                            <i class="fas fa-eye"></i> Ver material
+                        </button>
+                    ` : urlValida ? `
+                        <a href="${escapeHtml(material.url)}" target="_blank" class="btn-primary-clase material-link" data-index="${index}" rel="noopener noreferrer">
                             <i class="fas fa-${material.tipo === 'video' ? 'play' : material.tipo === 'link' ? 'external-link-alt' : 'download'}"></i>
-                            ${material.tipo === 'video' ? 'Ver Video' : material.tipo === 'link' ? 'Abrir Enlace' : 'Descargar Material'}
+                            ${material.tipo === 'video' ? 'Ver Video' : material.tipo === 'link' ? 'Abrir Enlace' : 'Abrir o descargar material'}
                         </a>
                     ` : `
                         <div class="material-error">
@@ -2615,7 +2623,7 @@ function renderMateriales() {
                                 <i class="fas fa-exclamation-triangle"></i> Material no disponible
                             </button>
                             <small class="error-hint">
-                                ${!material.url ? 'URL no configurada' : 'URL inválida: ' + (material.url.length > 30 ? material.url.substring(0, 30) + '...' : material.url)}
+                                El archivo o enlace no está disponible.
                             </small>
                         </div>
                     `}
@@ -2625,9 +2633,61 @@ function renderMateriales() {
         `;
     }).join('');
 
+    container.querySelectorAll('.material-link').forEach(link => {
+        link.addEventListener('click', () => markAsDownloaded(filteredMateriales[Number(link.dataset.index)].id));
+    });
+
     if (filteredMateriales.length === 0) {
         container.innerHTML = '<div class="empty-state"><i class="fas fa-folder-open"></i><h3>No hay materiales disponibles</h3><p>No se encontraron materiales que coincidan con tu búsqueda.</p></div>';
     }
+}
+
+function esUrlArchivoMaterial(material) {
+    if (typeof material.url !== 'string' || typeof material.storagePath !== 'string' ||
+        !/^materiales\/[A-Za-z0-9]+$/.test(material.storagePath)) return false;
+    let url;
+    try {
+        url = new URL(material.url);
+    } catch (error) {
+        return false;
+    }
+    const bucket = window.FIREBASE_CONFIG.storageBucket;
+    const ruta = `/v0/b/${encodeURIComponent(bucket)}/o/${encodeURIComponent(material.storagePath)}`;
+    return url.protocol === 'https:' && url.hostname === 'firebasestorage.googleapis.com' && url.pathname === ruta;
+}
+
+function abrirMaterial(index) {
+    const material = filteredMateriales[index];
+    if (!material || !esUrlArchivoMaterial(material) || !['pdf', 'video', 'imagen'].includes(material.tipo)) {
+        alert('Este material no está disponible.');
+        return;
+    }
+
+    const dialog = document.getElementById('materialViewer');
+    const body = document.getElementById('materialViewerBody');
+    const title = document.getElementById('materialViewerTitle');
+    const link = document.getElementById('materialViewerLink');
+    title.textContent = material.titulo || 'Material de estudio';
+    link.href = material.url;
+
+    const element = document.createElement(material.tipo === 'pdf' ? 'iframe' : material.tipo === 'video' ? 'video' : 'img');
+    element.src = material.url;
+    if (material.tipo === 'pdf') {
+        element.title = title.textContent;
+        element.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+    } else if (material.tipo === 'video') {
+        element.controls = true;
+    } else {
+        element.alt = title.textContent;
+    }
+    if (material.tipo !== 'pdf') {
+        element.onerror = () => { body.textContent = 'No se pudo mostrar el archivo. Intenta abrirlo en otra pestaña.'; };
+    }
+    body.replaceChildren(element);
+    document.getElementById('materialViewerClose').onclick = () => dialog.close();
+    dialog.onclose = () => body.replaceChildren();
+    dialog.showModal();
+    markAsDownloaded(material.id);
 }
 
 function markAsDownloaded(materialId) {
@@ -6932,6 +6992,7 @@ window.toggleActividadCompleted = toggleActividadCompleted;
 window.guardarBorrador = guardarBorrador;
 window.filterMaterialesByCategory = filterMaterialesByCategory;
 window.filterMateriales = filterMateriales;
+window.abrirMaterial = abrirMaterial;
 window.markAsDownloaded = markAsDownloaded;
 window.isValidUrl = isValidUrl;
 

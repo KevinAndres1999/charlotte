@@ -84,6 +84,14 @@ node server.js
 - ✅ Ver progreso y calificaciones
 - ✅ Interfaz responsive y moderna
 
+### Materiales
+
+En administración, selecciona el archivo en el formulario de Materiales y publica después de elegir programa, horarios y sedes. El archivo se guarda en Firebase Storage y los datos en Firestore; los enlaces publicados anteriormente siguen disponibles. Al eliminar un material subido se elimina también su archivo.
+
+En el portal del estudiante, los PDF, videos e imágenes subidos se pueden visualizar en la plataforma. Los demás archivos se abren o descargan desde su tarjeta; si el navegador no muestra una vista previa, se puede abrir el archivo en otra pestaña.
+
+Firebase Storage debe estar habilitado y las reglas de `storage.rules` desplegadas. Las reglas actuales permiten la lectura pública de los archivos de materiales y la escritura a cualquier usuario autenticado; los enlaces de descarga pueden compartirse. No subas contenido confidencial con esta configuración.
+
 ### Calificaciones y ponderaciones
 
 En administración, selecciona un programa en Calificaciones y usa los botones de cada módulo para configurar sus categorías y los pesos relativos de sus actividades. Las categorías suman 10 puntos; las actividades asignadas y ya disponibles sin calificar cuentan como cero. El promedio final incluye los cuatro módulos.

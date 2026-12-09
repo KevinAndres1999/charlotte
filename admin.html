@@ -10590,7 +10590,6 @@ Ejemplo:
                                         <option value="pdf">📄 PDF</option>
                                         <option value="docx">📗 Documento Word</option>
                                         <option value="video">🎥 Video</option>
-                                        <option value="link">🔗 Enlace Externo</option>
                                         <option value="imagen">🖼️ Imagen</option>
                                         <option value="otro">📎 Otro</option>
                                     </select>
@@ -10639,19 +10638,12 @@ Ejemplo:
                                     </div>
                                 </div>
                                 <div class="form-group" style="border: 1px solid #e2e8f0; padding: 10px; margin-bottom: 10px; border-radius: 8px;">
-                                    <label for="materialUrl">URL del Archivo</label>
-                                    <input type="url" id="materialUrl" placeholder="https://drive.google.com/... o https://..." required>
+                                    <label for="materialArchivo">Archivo del material</label>
+                                    <input type="file" id="materialArchivo" required>
                                     <small style="color: #64748b; display: block; margin-top: 5px;">
-                                        <i class="fas fa-info-circle"></i>
-                                        <strong>PDF/Documentos:</strong> Sube a Google Drive → Compartir → "Cualquier persona con el enlace" → Copia el enlace<br>
-                                        <strong>Videos:</strong> YouTube, Vimeo, o enlace directo de video<br>
-                                        <strong>Enlaces:</strong> Cualquier URL válida (sitios web, recursos externos)<br>
-                                        <strong>Importante:</strong> Asegúrate de que el enlace sea accesible públicamente
+                                        <i class="fas fa-info-circle"></i> Selecciona un archivo de tu dispositivo. Se subirá al almacenamiento de la plataforma.
                                     </small>
-                                </div>
-                                <div class="form-group" style="border: 1px solid #e2e8f0; padding: 10px; margin-bottom: 10px; border-radius: 8px;">
-                                    <label for="materialTamano">Tamaño Aproximado (MB)</label>
-                                    <input type="number" id="materialTamano" placeholder="5.2" step="0.1" min="0">
+                                    <small id="materialProgreso" role="status" aria-live="polite" style="display: block; margin-top: 5px;"></small>
                                 </div>
                             </div>
                         </div>
@@ -12998,8 +12990,7 @@ Ejemplo:
                     const desc = document.getElementById('materialDesc').value;
                     const programa = document.getElementById('materialPrograma').value;
                     const tipo = document.getElementById('materialTipo').value;
-                    const url = document.getElementById('materialUrl').value;
-                    const tamano = document.getElementById('materialTamano').value;
+                    const archivo = document.getElementById('materialArchivo').files[0];
                     
                     // Recoger horarios seleccionados
                     const horariosSeleccionados = Array.from(document.querySelectorAll('input[name="materialHorarios"]:checked')).map(cb => cb.value);
@@ -13007,7 +12998,7 @@ Ejemplo:
                     const sedesSeleccionadas = Array.from(document.querySelectorAll('input[name="materialSedes"]:checked')).map(cb => cb.value);
 
                     if (!title.trim()) return alert('Ingresa un título para el material');
-                    if (!url) return alert('Ingresa la URL del archivo');
+                    if (!archivo) return alert('Selecciona un archivo para el material');
                     if (!programa) return alert('Selecciona un programa');
                     if (!tipo) return alert('Selecciona el tipo de material');
                     if (horariosSeleccionados.length === 0) return alert('Selecciona al menos un horario');
@@ -13021,7 +13012,23 @@ Ejemplo:
                         });
                     });
 
+                    const boton = materialForm.querySelector('button[type="submit"]');
+                    const progreso = document.getElementById('materialProgreso');
+                    const storagePath = `materiales/${collection(db, 'materials').doc().id}`;
+                    const archivoRef = storage.ref(storagePath);
+                    let archivoSubido = false;
+                    boton.disabled = true;
+                    progreso.textContent = 'Subiendo archivo...';
                     try {
+                        const uploadTask = archivoRef.put(archivo);
+                        uploadTask.on('state_changed', snapshot => {
+                            const porcentaje = snapshot.totalBytes ? Math.round(snapshot.bytesTransferred / snapshot.totalBytes * 100) : 0;
+                            progreso.textContent = `Subiendo archivo: ${porcentaje}%`;
+                        });
+                        await uploadTask;
+                        archivoSubido = true;
+                        progreso.textContent = 'Publicando material...';
+                        const url = await archivoRef.getDownloadURL();
                         await addDoc(collection(db, 'materials'), {
                             titulo: title,
                             descripcion: desc,
@@ -13033,15 +13040,32 @@ Ejemplo:
                             visiblePara: visiblePara,
                             visible: true,
                             fecha: new Date().toISOString().split('T')[0],
-                            tamano: tamano ? parseFloat(tamano) : 0
+                            tamano: Math.round(archivo.size / (1024 * 1024) * 100) / 100,
+                            nombreArchivo: archivo.name,
+                            storagePath: storagePath
                         });
+                        archivoSubido = false;
 
                         alert('Material agregado exitosamente');
                         materialForm.reset();
+                        progreso.textContent = '';
+                        loadMaterialesList();
                         loadDashboardStats();
                     } catch (error) {
-                        console.error('Error:', error);
-                        alert('Error al agregar material');
+                        console.error('Error al subir o publicar material:', error);
+                        let mensaje = 'No se pudo subir o publicar el material. Inténtalo nuevamente.';
+                        if (archivoSubido) {
+                            try {
+                                await archivoRef.delete();
+                            } catch (cleanupError) {
+                                console.error('Error al eliminar el archivo no publicado:', cleanupError);
+                                mensaje += ' No se pudo eliminar el archivo subido del almacenamiento.';
+                            }
+                        }
+                        progreso.textContent = mensaje;
+                        alert(mensaje);
+                    } finally {
+                        boton.disabled = false;
                     }
                 });
             }
@@ -17278,6 +17302,20 @@ Ejemplo:
         async function deleteItem(collectionName, id) {
             if (!confirm('¿Estás seguro de eliminar este elemento?')) return;
             try {
+                if (collectionName === 'materials') {
+                    const material = await getDoc(doc(db, collectionName, id));
+                    const storagePath = material.exists && material.data().storagePath;
+                    if (storagePath) {
+                        if (!/^materiales\/[A-Za-z0-9]+$/.test(storagePath)) {
+                            throw new Error('Ruta de almacenamiento del material inválida');
+                        }
+                        try {
+                            await storage.ref(storagePath).delete();
+                        } catch (error) {
+                            if (error.code !== 'storage/object-not-found') throw error;
+                        }
+                    }
+                }
                 // Si es clase, eliminar chunks relacionados
                 if (collectionName === 'classes') {
                     const chunksSnapshot = await getDocs(query(collection(db, 'class_chunks'), where('claseId', '==', id)));
