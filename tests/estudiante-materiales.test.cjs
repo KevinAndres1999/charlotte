@@ -115,3 +115,31 @@ test('muestra un mensaje cuando falla la carga de imagen o video', () => {
     assert.match(ctx.body.textContent, /No se pudo mostrar/);
     assert.equal(ctx.link.href, material().url);
 });
+
+test('Drive usa su visor restringido incluso para Word y conserva el registro de acceso', () => {
+    const driveFileId = 'archivo_privado_123';
+    const url = `https://drive.google.com/file/d/${driveFileId}/view`;
+    const ctx = harness([{ id: 'drive', titulo: 'Documento', tipo: 'docx', almacenamiento: 'drive', driveFileId, url }]);
+    ctx.context.renderMateriales();
+    assert.match(ctx.container.innerHTML, /onclick="abrirMaterial\(0\)"/);
+    assert.match(ctx.container.innerHTML, /Acceso restringido/);
+    ctx.context.abrirMaterial(0);
+    assert.equal(ctx.body.child.tag, 'iframe');
+    assert.equal(ctx.body.child.src, `https://drive.google.com/file/d/${driveFileId}/preview`);
+    assert.equal(ctx.link.href, url);
+    assert.equal(ctx.stored['material-drive-completed'], 'true');
+});
+
+test('no abre documentos Drive con identificador o URL discordante', () => {
+    for (const [driveFileId, url] of [
+        ['archivo_privado_123', 'https://example.com/archivo'],
+        ['archivo/../privado', 'https://drive.google.com/file/d/archivo/../privado/view']
+    ]) {
+        const ctx = harness([{ id: 'drive', tipo: 'pdf', almacenamiento: 'drive', driveFileId, url }]);
+        ctx.context.renderMateriales();
+        assert.doesNotMatch(ctx.container.innerHTML, /onclick="abrirMaterial/);
+        ctx.context.abrirMaterial(0);
+        assert.equal(ctx.dialog.open, undefined);
+        assert.match(ctx.alerts[0], /no está disponible/);
+    }
+});

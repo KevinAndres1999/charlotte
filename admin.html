@@ -10579,7 +10579,8 @@ Ejemplo:
                         <p id="driveConexionEstado" role="status" aria-live="polite">Comprueba la conexión de Drive para comenzar.</p>
                         <button type="button" class="btn-primary" id="driveComprobar">Comprobar conexión</button>
                         <button type="button" class="btn-primary" id="driveConectar">Conectar Google Drive</button>
-                        <p><small>Esta etapa configura OAuth. La subida de materiales a Drive aún no está habilitada.</small></p>
+                        <button type="button" class="btn-primary" id="driveSincronizar">Sincronizar permisos ahora</button>
+                        <p><small>Los archivos son restringidos. Los permisos se revisan automáticamente cada 15 minutos, en lotes. La cuenta de Google del estudiante debe coincidir con su correo registrado. En modo de prueba de Google puede ser necesario renovar la autorización cada 7 días.</small></p>
                     </div>
 
                     <form id="materialForm">
@@ -10651,7 +10652,7 @@ Ejemplo:
                                     <label for="materialArchivo">Archivo del material</label>
                                     <input type="file" id="materialArchivo" required>
                                     <small style="color: #64748b; display: block; margin-top: 5px;">
-                                        <i class="fas fa-info-circle"></i> Selecciona un archivo de tu dispositivo. Se subirá al almacenamiento de la plataforma.
+                                        <i class="fas fa-info-circle"></i> Selecciona un archivo de tu dispositivo. Se guardará en el Drive conectado, con acceso restringido.
                                     </small>
                                     <small id="materialProgreso" role="status" aria-live="polite" style="display: block; margin-top: 5px;"></small>
                                 </div>
@@ -13014,64 +13015,32 @@ Ejemplo:
                     if (horariosSeleccionados.length === 0) return alert('Selecciona al menos un horario');
                     if (sedesSeleccionadas.length === 0) return alert('Selecciona al menos una sede');
 
-                    // Generar array visiblePara con combinaciones Sede-Horario
-                    let visiblePara = [];
-                    sedesSeleccionadas.forEach(sede => {
-                        horariosSeleccionados.forEach(horario => {
-                            visiblePara.push(`${sede}-${horario}`);
-                        });
-                    });
-
                     const boton = materialForm.querySelector('button[type="submit"]');
                     const progreso = document.getElementById('materialProgreso');
-                    const storagePath = `materiales/${collection(db, 'materials').doc().id}`;
-                    const archivoRef = storage.ref(storagePath);
-                    let archivoSubido = false;
                     boton.disabled = true;
                     progreso.textContent = 'Subiendo archivo...';
                     try {
-                        const uploadTask = archivoRef.put(archivo);
-                        uploadTask.on('state_changed', snapshot => {
-                            const porcentaje = snapshot.totalBytes ? Math.round(snapshot.bytesTransferred / snapshot.totalBytes * 100) : 0;
-                            progreso.textContent = `Subiendo archivo: ${porcentaje}%`;
-                        });
-                        await uploadTask;
-                        archivoSubido = true;
-                        progreso.textContent = 'Publicando material...';
-                        const url = await archivoRef.getDownloadURL();
-                        await addDoc(collection(db, 'materials'), {
+                        const result = await window.CharlotteDrive.upload(archivo, {
                             titulo: title,
                             descripcion: desc,
-                            url: url,
                             tipo: tipo,
                             programa: programa,
                             horarios: horariosSeleccionados,
-                            sedes: sedesSeleccionadas,
-                            visiblePara: visiblePara,
-                            visible: true,
-                            fecha: new Date().toISOString().split('T')[0],
-                            tamano: Math.round(archivo.size / (1024 * 1024) * 100) / 100,
-                            nombreArchivo: archivo.name,
-                            storagePath: storagePath
-                        });
-                        archivoSubido = false;
+                            sedes: sedesSeleccionadas
+                        }, message => { progreso.textContent = message; });
 
-                        alert('Material agregado exitosamente');
+                        const pending = result.syncError || result.report?.busy || result.report?.pending || result.report?.errors?.length;
+                        const message = pending
+                            ? 'Material publicado en Drive. Hay permisos pendientes; se reintentará automáticamente. Puedes usar Sincronizar permisos ahora.'
+                            : 'Material publicado en Drive con acceso restringido.';
+                        alert(message);
                         materialForm.reset();
-                        progreso.textContent = '';
+                        progreso.textContent = message;
                         loadMaterialesList();
                         loadDashboardStats();
                     } catch (error) {
                         console.error('Error al subir o publicar material:', error);
-                        let mensaje = 'No se pudo subir o publicar el material. Inténtalo nuevamente.';
-                        if (archivoSubido) {
-                            try {
-                                await archivoRef.delete();
-                            } catch (cleanupError) {
-                                console.error('Error al eliminar el archivo no publicado:', cleanupError);
-                                mensaje += ' No se pudo eliminar el archivo subido del almacenamiento.';
-                            }
-                        }
+                        const mensaje = error.message || 'No se pudo subir o publicar el material. Inténtalo nuevamente.';
                         progreso.textContent = mensaje;
                         alert(mensaje);
                     } finally {
@@ -17312,9 +17281,14 @@ Ejemplo:
         async function deleteItem(collectionName, id) {
             if (!confirm('¿Estás seguro de eliminar este elemento?')) return;
             try {
+                let deletedByDrive = false;
                 if (collectionName === 'materials') {
                     const material = await getDoc(doc(db, collectionName, id));
-                    const storagePath = material.exists && material.data().storagePath;
+                    if (material.exists && material.data().almacenamiento === 'drive') {
+                        await window.CharlotteDrive.remove(id);
+                        deletedByDrive = true;
+                    }
+                    const storagePath = !deletedByDrive && material.exists && material.data().storagePath;
                     if (storagePath) {
                         if (!/^materiales\/[A-Za-z0-9]+$/.test(storagePath)) {
                             throw new Error('Ruta de almacenamiento del material inválida');
@@ -17359,7 +17333,7 @@ Ejemplo:
                     console.log(`Eliminadas ${deletePromises.length} respuestas relacionadas con la evaluación`);
                 }
                 
-                await deleteDoc(doc(db, collectionName, id));
+                if (!deletedByDrive) await deleteDoc(doc(db, collectionName, id));
                 alert('Elemento eliminado');
                 loadDashboardStats(); // Actualizar stats
                 // Recargar la lista actual

@@ -2587,9 +2587,10 @@ function renderMateriales() {
         const tipoIcon = material.tipo === 'pdf' ? '📄' : material.tipo === 'docx' ? '📗' : material.tipo === 'video' ? '🎥' : material.tipo === 'link' ? '🔗' : material.tipo === 'imagen' ? '🖼️' : '📎';
         const tamanoText = material.tamano > 0 ? `${material.tamano} MB` : '';
         const isNew = material.fecha && (new Date() - new Date(material.fecha)) < (7 * 24 * 60 * 60 * 1000); // 7 días
+        const archivoDrive = material.almacenamiento === 'drive';
         const archivoDirecto = Boolean(material.storagePath);
-        const urlValida = archivoDirecto ? esUrlArchivoMaterial(material) : isValidUrl(material.url);
-        const tieneVisor = archivoDirecto && ['pdf', 'video', 'imagen'].includes(material.tipo);
+        const urlValida = archivoDrive ? esArchivoDrive(material) : archivoDirecto ? esUrlArchivoMaterial(material) : isValidUrl(material.url);
+        const tieneVisor = archivoDrive || (archivoDirecto && ['pdf', 'video', 'imagen'].includes(material.tipo));
 
         return `
         <div class="clase-card grid-view ${isNew ? 'new' : ''}">
@@ -2601,6 +2602,7 @@ function renderMateriales() {
                     <div class="meta-item"><i class="fas fa-calendar"></i> ${fecha}</div>
                     ${tamanoText ? `<div class="meta-item"><i class="fas fa-file"></i> ${escapeHtml(tamanoText)}</div>` : ''}
                     ${material.nombreArchivo ? `<div class="meta-item"><i class="fas fa-paperclip"></i> ${escapeHtml(material.nombreArchivo)}</div>` : ''}
+                    ${archivoDrive ? '<div class="meta-item"><i class="fas fa-lock"></i> Acceso restringido con tu cuenta de Google</div>' : ''}
                 </div>
             </div>
             <div class="clase-content">
@@ -2642,6 +2644,12 @@ function renderMateriales() {
     }
 }
 
+function esArchivoDrive(material) {
+    return material.almacenamiento === 'drive' && typeof material.driveFileId === 'string' &&
+        /^[A-Za-z0-9_-]{10,200}$/.test(material.driveFileId) &&
+        material.url === `https://drive.google.com/file/d/${material.driveFileId}/view`;
+}
+
 function esUrlArchivoMaterial(material) {
     if (typeof material.url !== 'string' || typeof material.storagePath !== 'string' ||
         !/^materiales\/[A-Za-z0-9]+$/.test(material.storagePath)) return false;
@@ -2658,7 +2666,8 @@ function esUrlArchivoMaterial(material) {
 
 function abrirMaterial(index) {
     const material = filteredMateriales[index];
-    if (!material || !esUrlArchivoMaterial(material) || !['pdf', 'video', 'imagen'].includes(material.tipo)) {
+    const archivoDrive = material && esArchivoDrive(material);
+    if (!material || (!archivoDrive && (!esUrlArchivoMaterial(material) || !['pdf', 'video', 'imagen'].includes(material.tipo)))) {
         alert('Este material no está disponible.');
         return;
     }
@@ -2670,17 +2679,19 @@ function abrirMaterial(index) {
     title.textContent = material.titulo || 'Material de estudio';
     link.href = material.url;
 
-    const element = document.createElement(material.tipo === 'pdf' ? 'iframe' : material.tipo === 'video' ? 'video' : 'img');
-    element.src = material.url;
-    if (material.tipo === 'pdf') {
+    const element = document.createElement(archivoDrive || material.tipo === 'pdf' ? 'iframe' : material.tipo === 'video' ? 'video' : 'img');
+    element.src = archivoDrive ? `https://drive.google.com/file/d/${material.driveFileId}/preview` : material.url;
+    if (archivoDrive || material.tipo === 'pdf') {
         element.title = title.textContent;
-        element.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+        element.setAttribute('sandbox', archivoDrive
+            ? 'allow-scripts allow-same-origin allow-popups allow-forms allow-popups-to-escape-sandbox'
+            : 'allow-scripts allow-same-origin');
     } else if (material.tipo === 'video') {
         element.controls = true;
     } else {
         element.alt = title.textContent;
     }
-    if (material.tipo !== 'pdf') {
+    if (!archivoDrive && material.tipo !== 'pdf') {
         element.onerror = () => { body.textContent = 'No se pudo mostrar el archivo. Intenta abrirlo en otra pestaña.'; };
     }
     body.replaceChildren(element);

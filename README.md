@@ -86,25 +86,30 @@ node server.js
 
 ### Materiales
 
-En administración, selecciona el archivo en el formulario de Materiales y publica después de elegir programa, horarios y sedes. El archivo se guarda en Firebase Storage y los datos en Firestore; los enlaces publicados anteriormente siguen disponibles. Al eliminar un material subido se elimina también su archivo.
+En administración, conecta Google Drive, selecciona el archivo en el formulario de Materiales y publica después de elegir programa, horarios y sedes. El navegador envía el archivo directamente al Drive conectado; Firestore guarda solamente la publicación y su asignación. No se necesita Firebase Storage para las nuevas cargas. Los archivos consumen la cuota de la cuenta de Google (normalmente 15 GB gratuitos compartidos con otros servicios de Google).
 
-En el portal del estudiante, los PDF, videos e imágenes subidos se pueden visualizar en la plataforma. Los demás archivos se abren o descargan desde su tarjeta; si el navegador no muestra una vista previa, se puede abrir el archivo en otra pestaña.
+Los archivos nuevos permanecen **Restringidos** dentro de la carpeta privada creada por Charlotte. No compartas manualmente esa carpeta: la plataforma rechaza carpetas compartidas. Las funciones conceden permiso de lector por correo a estudiantes activos del programa, sede y horario asignados. Al eliminar una publicación desde administración también se elimina permanentemente su archivo de Drive; no se envía a la papelera.
 
-Firebase Storage debe estar habilitado y las reglas de `storage.rules` desplegadas. Las reglas actuales permiten la lectura pública de los archivos de materiales y la escritura a cualquier usuario autenticado; los enlaces de descarga pueden compartirse. No subas contenido confidencial con esta configuración.
+En el portal del estudiante, los materiales de Drive se abren mediante su visor integrado. Cada estudiante debe iniciar sesión en Google con el mismo correo registrado en Charlotte; puede ser una cuenta de Google sin dirección Gmail. Si el navegador bloquea cookies de terceros o el visor no aparece, usa **Abrir archivo en otra pestaña**. Reenviar el enlace no concede acceso, pero un lector autorizado puede descargar, copiar o capturar el contenido.
 
-#### Preparación de OAuth de Google Drive
+La sincronización se intenta al publicar, puede ejecutarse con **Sincronizar permisos ahora** y se programa cada 15 minutos en producción mediante `drive-sync`. Procesa los cambios por lotes de hasta 20 permisos: con muchos alumnos puede requerir varias ejecuciones. Primero revoca permisos no autorizados de cada archivo y después añade lectores. Al retirar un alumno o cambiar su matrícula, el acceso anterior persiste hasta que una sincronización termine correctamente. Si falla Google, se agotan cuotas o caduca OAuth, la revocación también queda pendiente: revisa **Comprobar conexión**, los errores del botón de sincronización y los registros de Functions.
 
-El panel de Materiales incluye **Conectar Google Drive** y **Comprobar conexión**. Esta etapa guarda la autorización del propietario en el servidor; todavía no cambia la subida de archivos de Firebase Storage a Drive ni sincroniza permisos de estudiantes.
+Los enlaces anteriores y los archivos antiguos de Firebase Storage siguen funcionando con sus permisos previos; no se migran ni se vuelven privados automáticamente. Los archivos antiguos de Storage pueden ser públicos: no los uses para contenido confidencial. Solo los archivos creados por esta integración se gestionan automáticamente.
+
+#### Configuración de Google Drive
+
+El panel de Materiales incluye **Conectar Google Drive**, **Comprobar conexión** y **Sincronizar permisos ahora**.
 
 1. Habilita Google Drive API y configura Google Auth Platform en el proyecto del cliente OAuth.
 2. Usa el permiso `https://www.googleapis.com/auth/drive.file`, sin permisos generales sobre todo Drive.
 3. En el cliente web, configura el origen `https://cursoscharlotte.com` y la URI de redireccionamiento exacta `https://cursoscharlotte.com/.netlify/functions/drive-oauth`.
 4. En Netlify, configura `DRIVE_OAUTH_CLIENT_SECRET` como variable privada para Functions. Las funciones también necesitan `FIREBASE_API_KEY` y `FIREBASE_PROJECT_ID`, igual que la guía de proyectos. No guardes el secreto en Git, HTML, Firestore ni en el navegador.
 5. Despliega y entra con un administrador de Firebase cuyo correo esté verificado. Conecta la cuenta propietaria de Drive y acepta el permiso. Usa **Comprobar conexión** para verificar que se puede renovar la autorización.
+6. Despliega también `firestore.rules`: solo administración puede cambiar la matrícula, el estado, el correo de los estudiantes y las publicaciones de materiales. Estas restricciones impiden que un estudiante se asigne acceso a otros grupos.
 
 El cliente OAuth está fijado en la función `netlify/functions/drive-oauth.mjs`. La función usa la API moderna de Netlify para acceder al almacén privado con consistencia fuerte. El flujo usa estado de un solo uso, cookie HttpOnly y PKCE. El refresh token se cifra con una clave derivada del secreto OAuth y se guarda en un almacén privado y persistente de Netlify Blobs, no entre los archivos publicados. Cambiar el secreto requiere volver a conectar. Solo se permite renovar la cuenta propietaria original para no perder la gestión de sus archivos.
 
-Mientras la aplicación OAuth externa esté en modo **Prueba**, Google suele expirar la autorización offline a los siete días para este permiso. Completa la preparación para producción en Google antes de depender de una sincronización desatendida; si se revoca o expira, habrá que reconectar. Netlify Blobs y Functions están sujetos a las cuotas del plan de Netlify.
+Mientras la aplicación OAuth externa esté en modo **Prueba**, Google suele expirar la autorización offline a los siete días para este permiso. Completa la preparación para producción en Google antes de depender de una sincronización desatendida; si se revoca o expira, habrá que reconectar. Netlify Blobs, Functions y Firestore están sujetos a las cuotas de sus planes; no son recursos ilimitados. Mientras existan materiales gestionados, cada revisión lee el padrón y las publicaciones; vigila las lecturas gratuitas de Firestore al crecer el número de estudiantes.
 
 ### Calificaciones y ponderaciones
 

@@ -257,4 +257,7 @@ export default async function (request) {
     return new Response(result.body, { status: result.statusCode, headers: result.headers });
 }
 
-export { createHandler, encryptRefreshToken, decryptRefreshToken, getDriveAccessToken };
+export {
+    createHandler, encryptRefreshToken, decryptRefreshToken, getDriveAccessToken,
+    privateStore, identifyAdmin, firebaseDocuments, failure, ORIGIN
+};

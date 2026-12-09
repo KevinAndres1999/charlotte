@@ -88,14 +88,14 @@ service cloud.firestore {
     match /users/{userId} {
       allow read: if true;
       allow create: if isAdminUser()
-        || (isOwner(userId) && !isPrivilegedRole(request.resource.data));
+        || (isOwner(userId) && !isPrivilegedRole(request.resource.data)
+          && request.resource.data.get('status', 'pending') == 'pending');
       allow update: if isAdminUser()
         || (isOwner(userId)
           && !isPrivilegedRole(resource.data)
           && !isPrivilegedRole(request.resource.data)
-          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['programa', 'email'])
-            || !(resource.data.get('email', null) is string)
-            || !exists(/databases/$(database)/documents/project_student_registry/$(resource.data.email.lower()))));
+          && !request.resource.data.diff(resource.data).affectedKeys()
+            .hasAny(['programa', 'email', 'sede', 'horario', 'status']));
       allow delete: if isAdminUser();
     }
 
@@ -121,7 +121,7 @@ service cloud.firestore {
     match /clasesInteractivasProgreso/{document} { allow read: if isAuthenticated(); allow write: if isAuthenticated(); }
 
     // MATERIALES
-    match /materials/{document} { allow read: if true; allow write: if isAuthenticated(); }
+    match /materials/{document} { allow read: if true; allow write: if isAdminUser(); }
 
     // EVALUACIONES Y CUESTIONARIOS
     // Los estudiantes pueden leer cuestionarios (sea autenticados o con sesión)
