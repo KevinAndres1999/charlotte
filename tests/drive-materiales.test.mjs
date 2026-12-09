@@ -64,6 +64,17 @@ async function harness(options = {}) {
             if (collection === 'materials') return reply({ documents: [document('materials', id, options.material || material)] });
         }
         if (url.pathname.startsWith('/upload/')) {
+            if (method === 'OPTIONS') {
+                assert.equal(config.headers.Origin, 'https://cursoscharlotte.com');
+                assert.equal(config.headers['Access-Control-Request-Method'], 'PUT');
+                assert.equal(config.headers['Access-Control-Request-Headers'], 'content-type');
+                return reply(null, 204, options.blockCors ? {} : {
+                    'Access-Control-Allow-Origin': 'https://cursoscharlotte.com',
+                    'Access-Control-Allow-Methods': 'PUT',
+                    'Access-Control-Allow-Headers': 'Content-Type'
+                });
+            }
+            assert.equal(config.headers.Origin, 'https://cursoscharlotte.com');
             actions.push({ kind: 'start', body });
             activeRecord = body.appProperties.charlotteMaterialId;
             return reply({}, 200, { location: 'https://www.googleapis.com/upload/drive/v3/files?upload_id=test' });
@@ -127,6 +138,14 @@ test('inicia carga privada y publica únicamente después de verificar el archiv
     const incomplete = await harness({ size: 2 });
     await assert.rejects(incomplete.service.publish(id, 'admin-id-token'), /incompleta/);
     assert.equal(incomplete.actions.length, 0);
+});
+
+test('no entrega sesiones que Google no autoriza para cargar desde el navegador de Charlotte', async () => {
+    const h = await harness({ blockCors: true });
+    await assert.rejects(h.service.start({
+        material, nombreArchivo: 'guia.pdf', bytes: 42, mimeType: 'application/pdf'
+    }, { uid: 'admin' }), /CORS/);
+    assert.ok(!h.actions.some(action => action.kind === 'publish'));
 });
 
 test('revoca enlaces públicos y alumnos retirados antes de agregar lectores nuevos', async () => {

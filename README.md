@@ -109,6 +109,8 @@ El panel de Materiales incluye **Conectar Google Drive**, **Comprobar conexión*
 
 El cliente OAuth está fijado en la función `netlify/functions/drive-oauth.mjs`. La función usa la API moderna de Netlify para acceder al almacén privado con consistencia fuerte. El flujo usa estado de un solo uso, cookie HttpOnly y PKCE. El refresh token se cifra con una clave derivada del secreto OAuth y se guarda en un almacén privado y persistente de Netlify Blobs, no entre los archivos publicados. Cambiar el secreto requiere volver a conectar. Solo se permite renovar la cuenta propietaria original para no perder la gestión de sus archivos.
 
+Las sesiones de carga se inician en el servidor con `Origin: https://cursoscharlotte.com`; ese origen debe coincidir con el navegador que envía el archivo. Antes de entregar la URL de carga, se comprueba el preflight CORS de Google para `PUT` y `Content-Type`. No se envían tokens OAuth al navegador ni se desactiva la seguridad CORS.
+
 Mientras la aplicación OAuth externa esté en modo **Prueba**, Google suele expirar la autorización offline a los siete días para este permiso. Completa la preparación para producción en Google antes de depender de una sincronización desatendida; si se revoca o expira, habrá que reconectar. Netlify Blobs, Functions y Firestore están sujetos a las cuotas de sus planes; no son recursos ilimitados. Mientras existan materiales gestionados, cada revisión lee el padrón y las publicaciones; vigila las lecturas gratuitas de Firestore al crecer el número de estudiantes.
 
 ### Calificaciones y ponderaciones

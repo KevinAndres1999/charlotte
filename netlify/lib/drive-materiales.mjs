@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import {
-    privateStore, getDriveAccessToken, firebaseDocuments, failure
+    privateStore, getDriveAccessToken, firebaseDocuments, failure, ORIGIN
 } from '../functions/drive-oauth.mjs';
 
 const API = 'https://www.googleapis.com/drive/v3';
@@ -190,7 +190,7 @@ export function createService({
         await store.setJSON(`materials/${id}`, record);
         const upload = await http('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable', {
             method: 'POST', signal: AbortSignal.timeout(8000),
-            headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json',
+            headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json', Origin: ORIGIN,
                 'X-Upload-Content-Type': body.mimeType, 'X-Upload-Content-Length': String(body.bytes) },
             body: JSON.stringify({ id: fileId, name: body.nombreArchivo, mimeType: body.mimeType,
                 parents: [parent], writersCanShare: false, appProperties: { charlotteMaterialId: id } })
@@ -198,6 +198,16 @@ export function createService({
         const uploadUrl = upload.headers.get('location');
         if (!upload.ok || !uploadUrl || new URL(uploadUrl).origin !== 'https://www.googleapis.com') {
             throw failure(502, 'Drive no pudo iniciar la carga del archivo.');
+        }
+        const preflight = await http(uploadUrl, {
+            method: 'OPTIONS', signal: AbortSignal.timeout(8000),
+            headers: { Origin: ORIGIN, 'Access-Control-Request-Method': 'PUT', 'Access-Control-Request-Headers': 'content-type' }
+        });
+        const allowed = name => (preflight.headers.get(name) || '').toLowerCase().split(',').map(value => value.trim());
+        if (!preflight.ok || ![ORIGIN, '*'].includes(preflight.headers.get('access-control-allow-origin')) ||
+            !allowed('access-control-allow-methods').some(value => value === 'put' || value === '*') ||
+            !allowed('access-control-allow-headers').some(value => value === 'content-type' || value === '*')) {
+            throw failure(502, 'Drive no habilitó la carga desde cursoscharlotte.com (CORS). No se publicó el material.');
         }
         return { id, uploadUrl };
     }
