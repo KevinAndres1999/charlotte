@@ -92,6 +92,20 @@ En el portal del estudiante, los PDF, videos e imágenes subidos se pueden visua
 
 Firebase Storage debe estar habilitado y las reglas de `storage.rules` desplegadas. Las reglas actuales permiten la lectura pública de los archivos de materiales y la escritura a cualquier usuario autenticado; los enlaces de descarga pueden compartirse. No subas contenido confidencial con esta configuración.
 
+#### Preparación de OAuth de Google Drive
+
+El panel de Materiales incluye **Conectar Google Drive** y **Comprobar conexión**. Esta etapa guarda la autorización del propietario en el servidor; todavía no cambia la subida de archivos de Firebase Storage a Drive ni sincroniza permisos de estudiantes.
+
+1. Habilita Google Drive API y configura Google Auth Platform en el proyecto del cliente OAuth.
+2. Usa el permiso `https://www.googleapis.com/auth/drive.file`, sin permisos generales sobre todo Drive.
+3. En el cliente web, configura el origen `https://cursoscharlotte.com` y la URI de redireccionamiento exacta `https://cursoscharlotte.com/.netlify/functions/drive-oauth`.
+4. En Netlify, configura `DRIVE_OAUTH_CLIENT_SECRET` como variable privada para Functions. Las funciones también necesitan `FIREBASE_API_KEY` y `FIREBASE_PROJECT_ID`, igual que la guía de proyectos. No guardes el secreto en Git, HTML, Firestore ni en el navegador.
+5. Despliega y entra con un administrador de Firebase cuyo correo esté verificado. Conecta la cuenta propietaria de Drive y acepta el permiso. Usa **Comprobar conexión** para verificar que se puede renovar la autorización.
+
+El cliente OAuth está fijado en la función `netlify/functions/drive-oauth.mjs`. La función usa la API moderna de Netlify para acceder al almacén privado con consistencia fuerte. El flujo usa estado de un solo uso, cookie HttpOnly y PKCE. El refresh token se cifra con una clave derivada del secreto OAuth y se guarda en un almacén privado y persistente de Netlify Blobs, no entre los archivos publicados. Cambiar el secreto requiere volver a conectar. Solo se permite renovar la cuenta propietaria original para no perder la gestión de sus archivos.
+
+Mientras la aplicación OAuth externa esté en modo **Prueba**, Google suele expirar la autorización offline a los siete días para este permiso. Completa la preparación para producción en Google antes de depender de una sincronización desatendida; si se revoca o expira, habrá que reconectar. Netlify Blobs y Functions están sujetos a las cuotas del plan de Netlify.
+
 ### Calificaciones y ponderaciones
 
 En administración, selecciona un programa en Calificaciones y usa los botones de cada módulo para configurar sus categorías y los pesos relativos de sus actividades. Las categorías suman 10 puntos; las actividades asignadas y ya disponibles sin calificar cuentan como cero. El promedio final incluye los cuatro módulos.
