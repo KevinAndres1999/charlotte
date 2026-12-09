@@ -94,6 +94,8 @@ En el portal del estudiante, los materiales de Drive se abren mediante su visor 
 
 La sincronización se intenta al publicar, puede ejecutarse con **Sincronizar permisos ahora** y se programa cada 15 minutos en producción mediante `drive-sync`. Procesa los cambios por lotes de hasta 20 permisos: con muchos alumnos puede requerir varias ejecuciones. Primero revoca permisos no autorizados de cada archivo y después añade lectores. Al retirar un alumno o cambiar su matrícula, el acceso anterior persiste hasta que una sincronización termine correctamente. Si falla Google, se agotan cuotas o caduca OAuth, la revocación también queda pendiente: revisa **Comprobar conexión**, los errores del botón de sincronización y los registros de Functions.
 
+Si Google rechaza un destinatario (por ejemplo, un correo Outlook sin cuenta Google asociada), el error identifica ese correo y no bloquea los demás. Los intentos fallidos también consumen el límite del lote, y se rotan entre ejecuciones para continuar con los siguientes alumnos. El propietario del correo debe crear una cuenta de Google usando su dirección actual; no es necesario cambiarla por Gmail. No se envían invitaciones ni se cambia el archivo a público para sortear estos errores. El inicio de sesión de Google debe hacerse en otra pestaña: Google no permite mostrar su acceso dentro del visor integrado.
+
 Los enlaces anteriores y los archivos antiguos de Firebase Storage siguen funcionando con sus permisos previos; no se migran ni se vuelven privados automáticamente. Los archivos antiguos de Storage pueden ser públicos: no los uses para contenido confidencial. Solo los archivos creados por esta integración se gestionan automáticamente.
 
 #### Configuración de Google Drive

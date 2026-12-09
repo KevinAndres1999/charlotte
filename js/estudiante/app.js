@@ -2678,6 +2678,7 @@ function abrirMaterial(index) {
     const link = document.getElementById('materialViewerLink');
     title.textContent = material.titulo || 'Material de estudio';
     link.href = material.url;
+    link.textContent = archivoDrive ? 'Abrir en Drive / Iniciar sesión con Google' : 'Abrir archivo en otra pestaña';
 
     const element = document.createElement(archivoDrive || material.tipo === 'pdf' ? 'iframe' : material.tipo === 'video' ? 'video' : 'img');
     element.src = archivoDrive ? `https://drive.google.com/file/d/${material.driveFileId}/preview` : material.url;

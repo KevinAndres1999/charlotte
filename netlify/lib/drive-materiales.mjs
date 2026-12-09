@@ -100,7 +100,9 @@ export function createService({
             headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' }
         });
         if (!result.ok && !(options.method === 'DELETE' && result.status === 404)) {
-            throw failure(502, `Drive no pudo completar la operación (HTTP ${result.status}). Revisa espacio, autorización y permisos.`);
+            const details = (result.headers.get('content-type') || '').includes('application/json') ? await result.json() : null;
+            const reason = text(details?.error?.message).slice(0, 500);
+            throw failure(502, `Drive no pudo completar la operación (HTTP ${result.status}). ${reason || 'Revisa espacio, autorización y permisos.'}`);
         }
         return result.status === 204 || result.status === 404 ? null : result.json();
     }
@@ -244,27 +246,37 @@ export function createService({
 
     async function reconcile(record, material, users, budget) {
         await ownedFile(record);
+        const result = { complete: false, errors: [], grantCursor: record.grantCursor || '' };
         const allowed = new Set(eligibleEmails(users, material, now()));
         allowed.delete(emailOf(connection.email));
         const current = await permissions(record.fileId);
         const revoke = current.filter(permission => permission.role !== 'owner' &&
             (permission.type !== 'user' || permission.role !== 'reader' || !allowed.has(emailOf(permission.emailAddress))));
         for (const permission of revoke) {
-            if (!budget.remaining || now() >= budget.until) return false;
+            if (!budget.remaining || now() >= budget.until) return result;
             await drive(`/files/${encodeURIComponent(record.fileId)}/permissions/${encodeURIComponent(permission.id)}`, { method: 'DELETE' });
             budget.remaining--;
         }
         const existing = new Set(current.filter(permission => permission.type === 'user' && permission.role === 'reader')
             .map(permission => emailOf(permission.emailAddress)));
-        for (const email of allowed) {
-            if (existing.has(email)) continue;
-            if (!budget.remaining || now() >= budget.until) return false;
-            await drive(`/files/${encodeURIComponent(record.fileId)}/permissions?sendNotificationEmail=false`, {
-                method: 'POST', body: JSON.stringify({ type: 'user', role: 'reader', emailAddress: email })
-            });
+        const missing = [...allowed].filter(email => !existing.has(email)).sort();
+        // Rotar los intentos evita que correos sin cuenta Google bloqueen siempre al mismo grupo.
+        const first = missing.findIndex(email => email > result.grantCursor);
+        const ordered = first > 0 ? [...missing.slice(first), ...missing.slice(0, first)] : missing;
+        for (const email of ordered) {
+            if (!budget.remaining || now() >= budget.until) return result;
             budget.remaining--;
+            try {
+                await drive(`/files/${encodeURIComponent(record.fileId)}/permissions?sendNotificationEmail=false`, {
+                    method: 'POST', body: JSON.stringify({ type: 'user', role: 'reader', emailAddress: email })
+                });
+            } catch (error) {
+                result.errors.push({ error: `No se pudo dar acceso a ${email}. ${error.status ? error.message : 'Error temporal de conexión; se reintentará.'}` });
+            }
+            result.grantCursor = email;
         }
-        return true;
+        result.complete = result.errors.length === 0;
+        return result;
     }
 
     async function sync() {
@@ -310,11 +322,13 @@ export function createService({
                         continue;
                     }
                     if (material.driveFileId !== record.fileId) material = null;
-                    const complete = await reconcile(record, material, users, budget);
-                    await store.setJSON(key, { ...record, phase: 'active', lastError: '',
-                        lastSynced: complete ? report.at : null });
+                    const result = await reconcile(record, material, users, budget);
+                    await store.setJSON(key, { ...record, phase: 'active', grantCursor: result.grantCursor,
+                        lastError: result.errors.map(item => item.error).join(' '),
+                        lastSynced: result.complete ? report.at : null });
+                    report.errors.push(...result.errors.map(item => ({ id: record.id, ...item })));
                     report.processed++;
-                    if (!complete) report.pending++;
+                    if (!result.complete) report.pending++;
                 } catch (error) {
                     const message = error.status ? error.message : 'No se pudo sincronizar el material; se reintentará.';
                     await store.setJSON(key, { ...record, lastError: message });

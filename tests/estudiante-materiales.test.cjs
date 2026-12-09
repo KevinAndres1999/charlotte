@@ -127,6 +127,7 @@ test('Drive usa su visor restringido incluso para Word y conserva el registro de
     assert.equal(ctx.body.child.tag, 'iframe');
     assert.equal(ctx.body.child.src, `https://drive.google.com/file/d/${driveFileId}/preview`);
     assert.equal(ctx.link.href, url);
+    assert.match(ctx.link.textContent, /Iniciar sesión con Google/);
     assert.equal(ctx.stored['material-drive-completed'], 'true');
 });
 

@@ -50,7 +50,9 @@ async function harness(options = {}) {
         const url = new URL(input);
         const method = config.method || 'GET';
         const body = config.body ? JSON.parse(config.body.startsWith('{') ? config.body : '{}') : undefined;
-        const reply = (data, status = 200, headers) => new Response(status === 204 ? null : JSON.stringify(data), { status, headers });
+        const reply = (data, status = 200, headers) => new Response(status === 204 ? null : JSON.stringify(data), {
+            status, headers: { 'Content-Type': 'application/json', ...headers }
+        });
         if (url.hostname === 'oauth2.googleapis.com') return reply({ access_token: 'test-access' });
         if (url.hostname === 'firestore.googleapis.com') {
             const collection = url.pathname.split('/documents/')[1];
@@ -85,6 +87,10 @@ async function harness(options = {}) {
         if (url.pathname.endsWith(`/files/${fileId}/permissions`)) {
             if (method === 'POST') {
                 assert.equal(url.searchParams.get('sendNotificationEmail'), 'false');
+                if (options.shareError || options.shareErrorEmails?.includes(body.emailAddress)) {
+                    actions.push({ kind: 'grant-failed', email: body.emailAddress });
+                    return reply({ error: { message: 'Recipient cannot receive this permission.' } }, 400);
+                }
                 actions.push({ kind: 'grant', body });
                 currentPermissions.push({ id: `grant-${currentPermissions.length}`, ...body });
                 return reply({});
@@ -199,6 +205,40 @@ test('conserva el registro para reintentar si Drive rechaza la eliminación', as
     await assert.rejects(h.service.remove(id, 'token'), /Drive no pudo/);
     assert.equal(h.values.get(`materials/${id}`).phase, 'deleting');
     assert.deepEqual(h.actions.map(action => action.kind), ['delete-file']);
+});
+
+test('muestra la causa devuelta por Google cuando falla un permiso, sin simular sincronización correcta', async () => {
+    const h = await harness({ shareError: true });
+    const report = await h.service.sync();
+    assert.equal(report.errors.length, 1);
+    assert.match(report.errors[0].error, /HTTP 400.*Recipient cannot receive/);
+    assert.match(h.values.get(`materials/${id}`).lastError, /Recipient cannot receive/);
+    assert.equal(h.values.get(`materials/${id}`).lastSynced, null);
+});
+
+test('un destinatario rechazado no bloquea permisos de los demás estudiantes', async () => {
+    const h = await harness({
+        users: [{ ...student, email: 'a-no-google@example.test' }, { ...student, email: 'z-valido@example.test' }],
+        shareErrorEmails: ['a-no-google@example.test']
+    });
+    const report = await h.service.sync();
+    assert.equal(report.errors.length, 1);
+    assert.match(report.errors[0].error, /a-no-google@example.test/);
+    assert.equal(h.actions.find(action => action.kind === 'grant').body.emailAddress, 'z-valido@example.test');
+});
+
+test('los intentos fallidos respetan el límite y no bloquean destinatarios de lotes posteriores', async () => {
+    const rejected = Array.from({ length: 22 }, (_, i) => `a${String(i).padStart(2, '0')}@example.test`);
+    const h = await harness({
+        users: [...rejected, 'z-valido@example.test'].map(email => ({ ...student, email })),
+        shareErrorEmails: rejected
+    });
+    const first = await h.service.sync();
+    assert.equal(first.pending, 1);
+    assert.equal(h.actions.length, 20);
+    assert.ok(h.actions.every(action => action.kind === 'grant-failed'));
+    await h.service.sync();
+    assert.equal(h.actions.find(action => action.kind === 'grant').body.emailAddress, 'z-valido@example.test');
 });
 
 test('el endpoint exige sesión, perfil administrador y origen propio antes de tocar Drive', async () => {

@@ -112,7 +112,7 @@
                 if (health.sync?.error || health.sync?.errors?.length) {
                     status.textContent += ` Atención: ${health.sync.error || health.sync.errors.map(item => item.error).join(' ')}`;
                 } else if (health.sync?.at) {
-                    status.textContent += ` Última revisión de permisos: ${new Date(health.sync.at).toLocaleString('es-EC')}.`;
+                    status.textContent += ` Última revisión de permisos: ${new Date(health.sync.at).toLocaleString('es-EC')}.${health.sync.pending ? ' Quedan permisos pendientes.' : ''}`;
                 }
             } else {
                 status.textContent = 'Configuración lista. Pulsa Conectar Google Drive y autoriza la cuenta propietaria.';
@@ -124,7 +124,7 @@
             if (report.busy) {
                 status.textContent = 'Ya hay una sincronización en curso. Se continuará automáticamente.';
             } else if (report.errors.length) {
-                status.textContent = `Se sincronizaron ${report.processed} materiales. Errores: ${report.errors.map(item => item.error).join(' ')}`;
+                status.textContent = `Se revisaron ${report.processed} materiales. Permisos pendientes: ${report.errors.map(item => item.error).join(' ')}`;
             } else {
                 status.textContent = `Se sincronizaron ${report.processed} materiales.${report.pending ? ' Quedan permisos pendientes; se continuará automáticamente.' : ''}`;
             }
