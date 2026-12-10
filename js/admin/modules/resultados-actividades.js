@@ -349,7 +349,7 @@
                                                     <div><strong style="color:#1e293b;">${r.actividadTitulo}</strong><div style="font-size:.78rem;color:#64748b;margin-top:.2rem;">${r.tipo === 'clase' ? 'Clase interactiva' : r.tipo === 'interactiva' ? 'Actividad interactiva' : 'Actividad manual'} · ${fecha}</div></div>
                                                     <div style="color:${color};font-weight:800;">${nota === null || nota === undefined ? 'Pendiente' : `${Math.round(nota)}%`}</div>
                                                     <div style="display:flex;gap:.4rem;justify-content:flex-end;">
-                                                        <button onclick="resultadosActividades.verDetalle('${r.id}', '${r.tipo}')" style="background:#3b82f6;color:white;border:0;padding:.45rem .7rem;border-radius:6px;cursor:pointer;"><i class="fas fa-eye"></i> Ver</button>
+                                                        <button onclick="resultadosActividades.verDetalle('${r.id}', '${r.tipo}')" style="background:#3b82f6;color:white;border:0;padding:.45rem .7rem;border-radius:6px;cursor:pointer;"><i class="fas fa-eye"></i> ${r.tipo === 'clase' ? 'Ver' : 'Ver y calificar'}</button>
                                                         ${r.tipo === 'clase' ? '' : `<button onclick="resultadosActividades.permitirReintento('${r.id}', '${r.estudianteId}', '${r.actividadId}', '${r.tipo}')" style="background:#f59e0b;color:white;border:0;padding:.45rem .7rem;border-radius:6px;cursor:pointer;"><i class="fas fa-redo"></i> Reintento</button>`}
                                                     </div>
                                                 </div>`;
@@ -509,6 +509,10 @@
         const coleccion = tipo === 'clase' ? 'clasesInteractivasProgreso'
             : (tipo === 'interactiva' ? 'entregas_interactivas' : 'entregas');
         try {
+            if (tipo !== 'clase') {
+                await abrirEntregaDesdeResultados(entregaId, coleccion);
+                return;
+            }
             const docSnap = await getDoc(doc(db, coleccion, entregaId));
             if (!docSnap.exists) {
                 alert('Entrega no encontrada');

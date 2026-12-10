@@ -23078,6 +23078,7 @@ REGLAS ESTRICTAS:
         let entregasData = [];
         let currentActividadId = null;
         let currentEntregaIndex = -1;
+        let entregaDesdeResultados = false;
 
         // Función para cargar actividades disponibles (para entregas-viewer)
         async function loadEntregasViewer() {
@@ -23270,6 +23271,7 @@ REGLAS ESTRICTAS:
         // Función para cargar entregas de una actividad específica
         async function loadEntregasDeActividad(actividadId, coleccion = 'activities') {
             try {
+                entregaDesdeResultados = false;
                 currentActividadId = actividadId;
                 const actividad = actividadesData.find(a => a.id === actividadId && a.coleccion === coleccion);
                 if (!actividad) throw new Error('Actividad no encontrada');
@@ -23355,10 +23357,21 @@ REGLAS ESTRICTAS:
 
         // Función para volver al grid de actividades
         function volverAActividades() {
+            entregaDesdeResultados = false;
             document.getElementById('actividadesGrid').style.display = 'block';
             document.getElementById('entregasGrid').style.display = 'none';
             document.getElementById('entregaDetail').style.display = 'none';
             currentActividadId = null;
+        }
+
+        async function abrirEntregaDesdeResultados(entregaId, coleccion) {
+            if (!['entregas', 'entregas_interactivas'].includes(coleccion)) throw new Error('Tipo de entrega no válido.');
+            entregasData = [{ id: entregaId, coleccion }];
+            currentActividadId = null;
+            entregaDesdeResultados = true;
+            window.resultadosActividades.switchTab('actividades');
+            document.getElementById('actividadesGrid').style.display = 'none';
+            await loadEntregaDetail(entregaId);
         }
 
         // Función para cargar detalles de una entrega específica
@@ -23533,6 +23546,12 @@ REGLAS ESTRICTAS:
         }
 
         function backToEntregas() {
+            if (entregaDesdeResultados) {
+                entregaDesdeResultados = false;
+                document.getElementById('entregaDetail').style.display = 'none';
+                window.resultadosActividades.switchTab('respondidos');
+                return;
+            }
             if (currentActividadId) {
                 // Si estamos en una actividad específica, volver a las entregas de esa actividad
                 document.getElementById('entregasGrid').style.display = 'block';

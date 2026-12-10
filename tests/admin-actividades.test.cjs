@@ -226,6 +226,39 @@ test('respondidos agrupa todas las actividades debajo de un solo estudiante', as
     assert.match(resultados, /usuario\.programa \|\| usuario\.program/);
 });
 
+test('respondidos abre el visor calificable de la colección correcta y vuelve a los resultados', async () => {
+    const resultados = fs.readFileSync(path.join(__dirname, '..', 'js', 'admin', 'modules', 'resultados-actividades.js'), 'utf8');
+    const calls = [];
+    const context = {
+        window: {}, abrirEntregaDesdeResultados: async (...args) => calls.push(args),
+        document: { getElementById: () => null }, console,
+        alert: message => { throw new Error(message); }
+    };
+    vm.runInNewContext(resultados, context);
+    await context.window.resultadosActividades.verDetalle('manual', 'actividad');
+    await context.window.resultadosActividades.verDetalle('interactive', 'interactiva');
+    assert.deepEqual(calls, [['manual', 'entregas'], ['interactive', 'entregas_interactivas']]);
+    assert.match(resultados, /Ver y calificar/);
+
+    const elements = { actividadesGrid: { style: {} }, entregaDetail: { style: { display: 'block' } } };
+    const tabs = [];
+    const viewer = {
+        entregasData: [], currentActividadId: 'old', entregaDesdeResultados: false,
+        document: { getElementById: id => elements[id] },
+        window: { resultadosActividades: { switchTab: tab => tabs.push(tab) } },
+        loadEntregaDetail: async id => calls.push(id)
+    };
+    vm.runInNewContext(extract('async function abrirEntregaDesdeResultados(', '// Función para cargar detalles de una entrega específica'), viewer);
+    vm.runInNewContext(extract('function backToEntregas()', '// Función para poblar el select de módulos'), viewer);
+    await viewer.abrirEntregaDesdeResultados('manual', 'entregas');
+    assert.equal(viewer.entregasData[0].coleccion, 'entregas');
+    assert.equal(viewer.currentActividadId, null);
+    assert.equal(elements.actividadesGrid.style.display, 'none');
+    viewer.backToEntregas();
+    assert.deepEqual(tabs, ['actividades', 'respondidos']);
+    assert.equal(elements.entregaDetail.style.display, 'none');
+});
+
 test('la navegación principal reúne actividades, respondidos y no respondidos', () => {
     const resultados = fs.readFileSync(path.join(__dirname, '..', 'js', 'admin', 'modules', 'resultados-actividades.js'), 'utf8');
     assert.match(source, /switchTab\('respondidos'\)/);
