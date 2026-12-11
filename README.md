@@ -127,6 +127,12 @@ El botón **Sincronizar permisos de tareas**, en el formulario de Actividades, y
 
 Publica también `firestore.rules`: las entregas manuales solo pueden consultarse por su propietario o el personal docente autorizado; los estudiantes no pueden editar las asignaciones de actividades, entregas ajenas ni autorizarse reintentos. Despliega los scripts compartidos y ambas nuevas funciones junto con el sitio.
 
+La validación de tareas usa las matrículas de `users` con rol o estado; los registros auxiliares que solo guardan puntos no invalidan una matrícula activa. Los duplicados con matrículas explícitamente inactivas siguen bloqueando el acceso y requieren revisión administrativa.
+
+### Acceso a proyectos de cuentas antiguas
+
+El identificador de Firebase Auth no siempre coincide con el documento de matrícula en `users`. Para estas cuentas, el acceso al proyecto y a su guía se verifica mediante `project_student_registry/{correo}`, mantenido exclusivamente por administración. Su `studentId` debe apuntar a un estudiante cuyo correo coincida con el correo verificado de Firebase. El estudiante solo puede consultar su propio registro, no modificarlo ni listar los de otros alumnos. Si falta ese registro, administración debe repararlo; no se asignan permisos a partir de la sesión del navegador ni de los registros de puntos.
+
 ### Calificaciones y ponderaciones
 
 En administración, selecciona un programa en Calificaciones y usa los botones de cada módulo para configurar sus categorías y los pesos relativos de sus actividades. Las categorías suman 10 puntos; las actividades asignadas y ya disponibles sin calificar cuentan como cero. El promedio final incluye los cuatro módulos.

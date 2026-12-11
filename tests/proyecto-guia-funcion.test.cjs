@@ -15,11 +15,18 @@ const salidaIA = {
     evaluacion: null
 };
 
-function httpSimulado({ rol = 'student', verificado = true, ia = JSON.stringify(salidaIA), iaStatus = 200, claveFirebase = 'sk-or-v1-clave-de-firebase' } = {}) {
+function httpSimulado({ rol = 'student', verificado = true, ia = JSON.stringify(salidaIA), iaStatus = 200, claveFirebase = 'sk-or-v1-clave-de-firebase',
+    legacyEmail = null } = {}) {
     const llamadas = [];
     const http = async (url, opciones = {}) => {
         llamadas.push({ url, opciones });
         if (url.includes('accounts:lookup')) return ok({ users: [{ localId: `uid-${rol}-${llamadas.length}`, email: 'A@Example.test', emailVerified: verificado }] });
+        if (url.includes('/documents/project_student_registry/')) return legacyEmail
+            ? ok({ fields: { studentId: { stringValue: 'legacy-student' } } })
+            : { ok: false, status: 404, json: async () => ({}) };
+        if (url.endsWith('/documents/users/legacy-student')) return ok({ fields: {
+            role: { stringValue: 'student' }, email: { stringValue: legacyEmail }
+        } });
         if (url.includes('/documents/users/')) return rol ? ok({ fields: { role: { stringValue: rol } } }) : { ok: false, status: 404, json: async () => ({}) };
         if (url.includes('/documents/config/openrouter')) return claveFirebase ? ok({ fields: { apiKey: { stringValue: claveFirebase } } }) : { ok: false, status: 404, json: async () => ({}) };
         if (url.includes('openrouter.ai')) {
@@ -29,6 +36,13 @@ function httpSimulado({ rol = 'student', verificado = true, ia = JSON.stringify(
     };
     return { http, llamadas };
 }
+
+test('la guía admite matrícula antigua registrada por administración y rechaza un registro de otro correo', async () => {
+    const valid = httpSimulado({ rol: null, legacyEmail: 'a@example.test' });
+    assert.equal((await crearHandler({ entorno, http: valid.http })(evento())).statusCode, 200);
+    const wrong = httpSimulado({ rol: null, legacyEmail: 'other@example.test' });
+    assert.equal((await crearHandler({ entorno, http: wrong.http })(evento())).statusCode, 403);
+});
 
 test('devuelve mensaje, mejoras y seguimientos estructurados sin exponer la clave', async () => {
     const { http, llamadas } = httpSimulado();

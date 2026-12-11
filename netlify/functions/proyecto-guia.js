@@ -325,10 +325,28 @@ async function identificar(token, entorno, http) {
   const perfil = await http(`https://firestore.googleapis.com/v1/projects/${encodeURIComponent(proyecto)}/databases/(default)/documents/users/${encodeURIComponent(usuario.localId)}`, {
     headers: { Authorization: `Bearer ${token}` }
   });
-  if (!perfil.ok) throw Object.assign(new Error('Tu cuenta aún no está habilitada.'), { status: 403 });
-  const campos = (await perfil.json()).fields || {};
+  if (!perfil.ok && perfil.status !== 404) throw Object.assign(new Error('No se pudo comprobar tu perfil. Reintenta.'), { status: 502 });
+  const campos = perfil.ok ? (await perfil.json()).fields || {} : {};
   const rol = String(campos.role?.stringValue || campos.rol?.stringValue || '').toLowerCase();
-  if (!ROLES_PERMITIDOS.includes(rol)) throw Object.assign(new Error('Tu cuenta aún no está habilitada.'), { status: 403 });
+  if (!ROLES_PERMITIDOS.includes(rol)) {
+    const base = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(proyecto)}/databases/(default)/documents`;
+    const registro = await http(`${base}/project_student_registry/${encodeURIComponent(usuario.email.toLowerCase())}`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    if (!registro.ok && registro.status !== 404) throw Object.assign(new Error('No se pudo comprobar tu matrícula de proyecto. Reintenta.'), { status: 502 });
+    const studentId = registro.ok ? (await registro.json()).fields?.studentId?.stringValue : null;
+    if (!studentId) throw Object.assign(new Error('Tu cuenta aún no está habilitada. Solicita a administración revisar tu matrícula de proyecto.'), { status: 403 });
+    const matricula = await http(`${base}/users/${encodeURIComponent(studentId)}`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    if (!matricula.ok && matricula.status !== 404) throw Object.assign(new Error('No se pudo comprobar tu matrícula. Reintenta.'), { status: 502 });
+    const datos = matricula.ok ? (await matricula.json()).fields || {} : {};
+    const rolMatricula = String(datos.role?.stringValue || datos.rol?.stringValue || '').toLowerCase();
+    if (!['student', 'estudiante'].includes(rolMatricula) ||
+        datos.email?.stringValue?.toLowerCase() !== usuario.email.toLowerCase()) {
+      throw Object.assign(new Error('Tu matrícula de proyecto no corresponde a tu cuenta. Solicita revisión a administración.'), { status: 403 });
+    }
+  }
   return { uid: usuario.localId, email: usuario.email.toLowerCase() };
 }
 

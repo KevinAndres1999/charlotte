@@ -76,8 +76,11 @@ service cloud.firestore {
     }
 
     function projectOwner(email) {
-      return projectRole(['student', 'estudiante'])
-        && request.auth.token.email.lower() == email.lower();
+      let registryPath = /databases/$(database)/documents/project_student_registry/$(email.lower());
+      return verifiedProjectUser()
+        && request.auth.token.email.lower() == email.lower()
+        && (projectRole(['student', 'estudiante'])
+          || (exists(registryPath) && validProjectStudent(email, get(registryPath).data)));
     }
 
     function validProjectStudent(email, student) {
@@ -255,7 +258,8 @@ service cloud.firestore {
     }
 
     match /project_student_registry/{email} {
-      allow read, write: if projectAdmin();
+      allow get: if projectAdmin() || (verifiedProjectUser() && request.auth.token.email.lower() == email.lower());
+      allow list, write: if projectAdmin();
     }
 
     match /teacher_assignments/{assignment} {

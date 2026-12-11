@@ -110,6 +110,37 @@ test('la matrícula decide quién puede responder y consultar la tarea', () => {
     assert.equal(taskAccess(profile, { ...activity, sedes: null, horarios: null }), true);
 });
 
+test('ignora registros de puntos sin matrícula, pero no ignora matrículas inactivas ni concede acceso sin una activa', async () => {
+    const metadata = { email: student.email, nombre: 'Alumno', puntos: 15 };
+    let enrolled = profile;
+    const http = async url => {
+        if (url.includes('accounts:lookup')) return reply({ users: [{ localId: 'auth-uid', email: student.email, emailVerified: true }] });
+        if (url.includes(':runQuery')) return reply([metadata, ...(enrolled ? [enrolled] : [])].map((data, i) => ({ document: document(`users/u${i}`, data) })));
+        return reply(document('users/auth-uid', metadata));
+    };
+    const actor = await identifyTaskUser('token', env, http);
+    assert.equal(actor.profiles.length, 1);
+    assert.equal(taskAccess(actor.profiles[0], activity), true);
+    const response = await harness({ users: [profile, metadata] });
+    await response.service.sync();
+    assert.deepEqual(response.actions.filter(item => item.action === 'grant').map(item => item.email), [student.email]);
+    const prompt = await harness({ kind: 'tarea', users: [profile, metadata] });
+    await prompt.service.sync();
+    assert.deepEqual(prompt.actions.filter(item => item.action === 'grant').map(item => item.email), [student.email]);
+    enrolled = { ...profile, status: 'retirado' };
+    await assert.rejects(identifyTaskUser('token', env, http), /estudiantes activos/);
+    enrolled = null;
+    await assert.rejects(identifyTaskUser('token', env, http), /estudiantes activos/);
+    const conflictHttp = async url => {
+        if (url.includes('accounts:lookup')) return reply({ users: [{ localId: 'auth-uid', email: student.email, emailVerified: true }] });
+        if (url.includes(':runQuery')) return reply([profile, { ...profile, status: 'pending' }, metadata].map((data, i) => ({
+            document: document(`users/u${i}`, data)
+        })));
+        return reply(document('users/auth-uid', metadata));
+    };
+    await assert.rejects(identifyTaskUser('token', env, conflictHttp), /estudiantes activos/);
+});
+
 test('verifica correo, estado activo y perfil administrador desde Firebase, no desde el cuerpo del navegador', async () => {
     let verified = false;
     let status = 'active';

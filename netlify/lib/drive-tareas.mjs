@@ -7,6 +7,7 @@ export const MAX_TASK_BYTES = 25 * 1024 * 1024;
 const FIELDS = ['email', 'role', 'rol', 'status', 'programa', 'sede', 'horario'];
 const normalize = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
 const emailOf = value => String(value || '').trim().toLowerCase();
+const isEnrollment = user => Boolean(normalize(user.role || user.rol) || normalize(user.status));
 const isStudent = user => ['student', 'estudiante', 'user'].includes(normalize(user.role || user.rol)) &&
     ['active', 'cursando', 'activo', 'approved', 'aprobado'].includes(normalize(user.status));
 const safeId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
@@ -30,6 +31,7 @@ export function taskAccess(user, activity, now = Date.now()) {
 function taskEmails(users, activity, now) {
     const groups = new Map();
     for (const user of users) {
+        if (!isEnrollment(user)) continue;
         const email = emailOf(user.email);
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) continue;
         if (!groups.has(email)) groups.set(email, []);
@@ -59,8 +61,8 @@ export async function identifyTaskUser(token, env, http) {
             where: { fieldFilter: { field: { fieldPath: 'email' }, op: 'EQUAL', value: { stringValue: emailOf(user.email) } } }
         }
     }) });
-    const profiles = matches.filter(item => item.document).map(item => documentData(item.document));
-    if (profile && emailOf(profile.email) === emailOf(user.email) && !profiles.some(item => item.id === profile.id)) profiles.push(profile);
+    const profiles = matches.filter(item => item.document).map(item => documentData(item.document)).filter(isEnrollment);
+    if (profile && isEnrollment(profile) && emailOf(profile.email) === emailOf(user.email) && !profiles.some(item => item.id === profile.id)) profiles.push(profile);
     if (!profiles.length || !profiles.every(isStudent)) throw failure(403, 'Solo estudiantes activos pueden enviar archivos de tareas.');
     return { uid: user.localId, email: emailOf(user.email), admin: false, profiles, token };
 }
@@ -213,7 +215,7 @@ export function createTaskService({ env = process.env, http = (...args) => fetch
                     }
                     const activity = activityMap.get(record.activityId);
                     await ownedFile(record);
-                    const authorProfiles = users.filter(user => emailOf(user.email) === record.studentEmail);
+                    const authorProfiles = users.filter(user => isEnrollment(user) && emailOf(user.email) === record.studentEmail);
                     const emails = record.kind === 'tarea'
                         ? (activity?.adjuntoDrive?.id === record.id ? taskEmails(users, activity, now()) : [])
                         : (authorProfiles.length && authorProfiles.every(isStudent) ? [record.studentEmail] : []);

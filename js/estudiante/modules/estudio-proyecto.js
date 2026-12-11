@@ -1045,7 +1045,9 @@ export function init(db, auth, observarAutenticacion, actualizarUsuario, enviarV
                     <button type="button" class="estudio-btn estudio-btn-secondary" data-accion="reintentar">Reintentar</button></div>`;
                 return;
             }
-            const mensaje = e.message?.startsWith('Tu sesión de Firebase') || e.message?.startsWith('La cuenta de Firebase') || e.message?.startsWith('Inicia sesión')
+            const mensaje = e.code === 'permission-denied'
+                ? 'Tu correo está verificado, pero no se pudo autorizar tu matrícula de proyecto. Solicita a administración revisar el registro de tu cuenta; no se perdieron tus borradores.'
+                : e.message?.startsWith('Tu sesión de Firebase') || e.message?.startsWith('La cuenta de Firebase') || e.message?.startsWith('Inicia sesión')
                 ? e.message : 'No se pudo cargar tu proyecto. Comprueba tu conexión e inténtalo de nuevo.';
             root.innerHTML = `<div class="estudio-notice" role="alert"><p>${escapar(mensaje)}</p><button type="button" class="estudio-btn estudio-btn-primary" data-accion="reintentar">Reintentar</button></div>`;
         } finally {
